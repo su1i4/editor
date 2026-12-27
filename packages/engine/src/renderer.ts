@@ -3,7 +3,7 @@ import { VideoSample } from 'mediabunny';
 import { blendIndex, blendShader, KNOCKOUT } from './effects/blend';
 import { FlowMaker } from './effects/flow';
 import { Full, TexturePool, Uniforms, type Tex } from './effects/gpu';
-import { amountAt, EffectRunner, paramAt, type EffectContext } from './effects/runner';
+import { amountAt, EffectRunner, type Needs, paramAt, type EffectContext } from './effects/runner';
 import { crossingAt, isAdjustment, matteId, shownFrom, sourceTickAt, sourceOfSpan, type Crossing, type Layer, type Look } from './scene';
 import { Scopes, type ScopeKind } from './scopes';
 import { artSize } from './text';
@@ -104,12 +104,17 @@ export class Renderer {
 
   private readonly checks = new Set<Promise<void>>();
   private broken = false;
+  /** В этой отправке есть кадр, который Chrome сначала копирует из памяти. */
+  private fragile = false;
   /**
    * Отправка кадра с проверкой. Когда видео декодирует процессор, Chrome делает из кадра временную текстуру
    * и изредка удаляет её раньше срока. Тогда дальше берём кадры копией: она наша, её никто не удалит.
    */
   private submit(encoder: GPUCommandEncoder): void {
     const { device, path } = this;
+    // Кадр аппаратного декодера уже лежит в видеокарте, копии у него нет. Проверка стоит пары миллисекунд, зря её не делаем.
+    if (!this.fragile) return device.queue.submit([encoder.finish()]);
+    this.fragile = false;
     device.pushErrorScope('validation');
     device.queue.submit([encoder.finish()]);
     const check = device.popErrorScope().then((e) => {
@@ -140,8 +145,7 @@ export class Renderer {
     for (const kind of [this.path, 'linear'] as const) for (const plain of [true, false]) {
       const key = kind + plain;
       if (this.layerPipelines.has(key) || this.warming.has(key)) continue;
-      this.warming.add(key);
-      this.device.createRenderPipelineAsync(this.describeLayer(kind, plain)).then((p) => { if (!this.layerPipelines.has(key)) this.layerPipelines.set(key, p); }, () => {});
+      this.warming.set(key, this.device.createRenderPipelineAsync(this.describeLayer(kind, plain)).then((p) => { if (!this.layerPipelines.has(key)) this.layerPipelines.set(key, p); }, () => {}));
     }
     // Сцена приходит на каждое движение ползунка, а новых слоёв в ней обычно один.
     const fresh = layers.filter((l) => !this.warmed.has(l));
@@ -149,12 +153,14 @@ export class Renderer {
     for (const l of fresh.map((l) => [ahead(l), l] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, l]) => l)) {
       this.warmed.add(l);
       if (l.art) this.art.warm();
-      if (l.smooth === 'flow') this.effects.warm({ flow: true });
-      this.effects.warm({ effects: l.look?.effects.map((e) => e.type) ?? [], blend: true });
-      for (const c of [l.cross?.in, l.cross?.out]) if (c) this.effects.warm({ transition: c.type });
+      for (const n of needsOf(l)) this.effects.warm(n);
     }
   }
-  private readonly warming = new Set<string>();
+  private readonly warming = new Map<string, Promise<void>>();
+  /** Собрано ли всё, чем рисуются эти слои. Зовут перед игрой: иначе ролик начнётся с рывка. */
+  async ready(layers: readonly Layer[]): Promise<void> {
+    await Promise.all([...this.warming.values(), this.effects.ready(layers.flatMap(needsOf)), layers.some((l) => l.art) && this.art.warm()]);
+  }
 
   private describeLayer(kind: SourceKind, plain: boolean): GPURenderPipelineDescriptor {
     const module = this.device.createShaderModule({ code: layerShader(kind, plain) });
@@ -731,6 +737,7 @@ export class Renderer {
     pass.draw(4);
   }
   private importFrame(id: string, frame: VideoFrame): [SourceKind, GPUTextureView | GPUExternalTexture] {
+    if (this.path === 'external' && frame.format && !/^(NV12|P010)/.test(frame.format)) this.fragile = true;
     return this.path === 'external' ? ['external', this.device.importExternalTexture({ source: frame })] : ['texture', this.copyFrame(id, frame)];
   }
 
@@ -787,6 +794,11 @@ export class Renderer {
 }
 
 type LayerNumbers = { rotation: number; opacity: number; color: number[]; crop: number[]; feather: number; aspect: number; sourceWidth: number; sourceHeight: number; fix?: number[] | undefined };
+
+const needsOf = (l: Layer): Needs[] => [
+  { effects: l.look?.effects.map((e) => e.type) ?? [], blend: true, flow: l.smooth === 'flow' },
+  ...[l.cross?.in, l.cross?.out].flatMap((c) => (c ? [{ transition: c.type }] : [])),
+];
 
 /** Сколько кадров назад смотрят эффекты клипа в этот момент. */
 export function historyOf(layer: Layer, tick: Tick): number[] {

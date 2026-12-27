@@ -325,7 +325,7 @@ async function prepare(tick: Tick) {
   currentTick = tick;
   const opening = index.at(tick).filter(hasSource).map((l) => openFeed(l, tick));
   // Один медленный файл не должен держать старт: через секунду играем с тем, что есть.
-  await Promise.race([Promise.all(opening.map((f) => f.opening)), new Promise((r) => setTimeout(r, 1000))]);
+  await Promise.race([Promise.all([...opening.map((f) => f.opening), renderer?.ready(index.at(tick))]), new Promise((r) => setTimeout(r, 1000))]);
 }
 
 // ---------- перемотка ----------

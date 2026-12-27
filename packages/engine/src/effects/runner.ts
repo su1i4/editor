@@ -68,13 +68,15 @@ const WRAP = {
 const wrapShader = (key: keyof typeof WRAP): [string, () => string] => [`wrap/${key}`, () => `${HEAD}\n@fragment fn fs(v: VOut) -> @location(0) vec4f { let uv = v.uv; ${WRAP[key]} }`];
 
 /** Выполняет эффекты: проход за проходом, из текстуры в текстуру. */
+export type Needs = { effects?: readonly string[]; transition?: string; blend?: boolean; flow?: boolean };
 export class EffectRunner {
   readonly layout: GPUBindGroupLayout;
   private readonly pipelineLayout: GPUPipelineLayout;
   private readonly pipelines = new Map<string, GPURenderPipeline>();
   /** Ждут сборки заранее: ключ и текст шейдера. */
-  private readonly wanted = new Map<string, () => string>();
-  private readonly building = new Set<string>();
+  private wanted = new Map<string, () => string>();
+  private readonly building = new Map<string, Promise<void>>();
+  private readonly failed = new Set<string>();
   private gone = false;
   private readonly curves = new Map<string, GPUTextureView>();
   private readonly luts = new Map<string, { view: GPUTextureView; texture: GPUTexture; lut: Lut; width: number }>();
@@ -187,8 +189,23 @@ export class EffectRunner {
    * Собирает шейдеры заранее, в фоне. Сборка занимает десятки миллисекунд, и если начать её
    * на первом кадре эффекта или перехода, воспроизведение в этом месте запнётся.
    */
-  warm(o: { effects?: readonly string[]; transition?: string; blend?: boolean; flow?: boolean }): void {
-    const want = (key: string, code: () => string) => { if (!this.pipelines.has(key) && !this.building.has(key)) this.wanted.set(key, code); };
+  warm(o: Needs): void {
+    for (const [key, code] of this.missing(o)) if (!this.building.has(key)) this.wanted.set(key, code);
+    this.buildNext();
+  }
+  /** Ждёт, пока соберётся всё перечисленное. Его очередь идёт первой. */
+  async ready(needs: readonly Needs[]): Promise<void> {
+    const first = new Map(needs.flatMap((o) => this.missing(o)).filter(([key]) => !this.building.has(key)));
+    this.wanted = new Map([...first, ...this.wanted]);
+    this.buildNext(4);
+    for (;;) {
+      if (this.gone || !this.building.size || !needs.some((o) => this.missing(o).length)) return;
+      await Promise.race(this.building.values());
+    }
+  }
+  private missing(o: Needs): [string, () => string][] {
+    const out: [string, () => string][] = [];
+    const want = (key: string, code: () => string) => { if (!this.pipelines.has(key) && !this.failed.has(key)) out.push([key, code]); };
     for (const type of (o.effects ?? []) as EffectType[]) {
       const def = effectDef(type);
       if (!def || !Object.hasOwn(SHADERS, type)) continue;
@@ -201,18 +218,17 @@ export class EffectRunner {
     }
     if (o.flow) flowShaders(want);
     if (o.blend) { want('blend', () => blendShader); want('mask', () => maskShader); }
-    this.buildNext();
+    return out;
   }
   /** По две за раз: видеокарта в это время ещё и показывает ролик. */
-  private buildNext(): void {
-    while (this.building.size < 2 && this.wanted.size && !this.gone) {
+  private buildNext(atOnce = 2): void {
+    while (this.building.size < atOnce && this.wanted.size && !this.gone) {
       const [key, code] = this.wanted.entries().next().value!;
       this.wanted.delete(key);
-      this.building.add(key);
       // Не собралось: ошибку покажет обычный путь, когда эффект дойдёт до экрана.
-      this.device.createRenderPipelineAsync(this.describe(key, code))
-        .then((p) => { if (!this.pipelines.has(key)) this.pipelines.set(key, p); }, () => {})
-        .finally(() => { this.building.delete(key); this.buildNext(); });
+      this.building.set(key, this.device.createRenderPipelineAsync(this.describe(key, code))
+        .then((p) => { if (!this.pipelines.has(key)) this.pipelines.set(key, p); }, () => { this.failed.add(key); })
+        .finally(() => { this.building.delete(key); this.buildNext(atOnce); }));
     }
   }
 

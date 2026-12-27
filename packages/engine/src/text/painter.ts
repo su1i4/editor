@@ -52,7 +52,7 @@ export class ArtPainter {
   private readonly kept = new Map<string, Kept>();
   private readonly keys = new WeakMap<Art, string>();
   private pipeline: GPURenderPipeline | null = null;
-  private warming = false;
+  private warming: Promise<void> | undefined;
   private trash: GPUBuffer[] = [];
   private frame = 0;
   book: FontBook | null = null;
@@ -98,11 +98,9 @@ export class ArtPainter {
   }
 
   /** Собирает шейдер в фоне, пока титр не дошёл до экрана. */
-  warm(): void {
-    if (this.pipeline || this.warming) return;
-    this.warming = true;
+  warm(): Promise<void> {
     // Раскладка у каждой сборки своя, поэтому готовую не подменяем.
-    this.device.createRenderPipelineAsync(this.describe()).then((p) => { this.pipeline ??= p; }, () => {});
+    return (this.warming ??= this.pipeline ? Promise.resolve() : this.device.createRenderPipelineAsync(this.describe()).then((p) => { this.pipeline ??= p; }, () => {}));
   }
   private pipe(): GPURenderPipeline {
     return (this.pipeline ??= this.device.createRenderPipeline(this.describe()));
