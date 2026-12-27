@@ -30,7 +30,9 @@ async function send(c: Client, id: string, size: number, partSize: number, parts
   for (const { part, url } of r.body) {
     assert.match(url, /X-Amz-SignedHeaders=content-length%3Bhost/, 'размер входит в подпись');
     const put = await fetch(url, { method: 'PUT', body: new Uint8Array(length(part)).fill(part) });
-    assert.equal(put.status, 200);
+    // Настоящее хранилище не примет часть другого размера: он входит в подпись. Имитация принимает.
+    if (length(part) !== partLength(size, partSize, part)) assert.ok([200, 403].includes(put.status), String(put.status));
+    else assert.equal(put.status, 200);
   }
 }
 
