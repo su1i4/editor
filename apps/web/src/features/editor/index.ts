@@ -8,3 +8,4 @@ export * from './normalize';
 export * from './pixels';
 export * from './vision';
 export * from './smart';
+export * from './sequences';

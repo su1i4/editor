@@ -4,7 +4,7 @@ import type { Luts, SourceSpec } from './protocol';
 import { Renderer, type Mix } from './renderer';
 import { hasSource, LayerIndex, shownTo, smoothAt, sourceOfSpan, sourceTickAt, type Layer, type Scene } from './scene';
 import { bookFor, missingFonts, type FontBytes } from './text';
-import { openSource, release, type FrameSource } from './source';
+import { frameLedger, openSource, release, type FrameSource } from './source';
 
 /** Причина, у которой в интерфейсе есть свой текст. */
 export class ExportFailure extends Error {
@@ -76,6 +76,15 @@ export class FramePipeline {
 
   tickOf(i: number): Tick {
     return this.plan.from + frameToTick(i, this.plan.fps);
+  }
+
+  /** Что было на экране в кадре i. Идёт в журнал, если на нём всё упало. */
+  report(i: number) {
+    const tick = this.tickOf(i);
+    return {
+      frame: i, seconds: Math.round((tick / 240_000) * 1000) / 1000, adapter: this.renderer.adapter, path: this.renderer.path, capture: this.capture, openFiles: this.open.size, openFrames: frameLedger.open,
+      layers: this.index.at(tick).map((l) => ({ name: l.name, lane: l.lane, ...(l.art ? { title: true } : {}), ...(l.smooth ? { smooth: true } : {}), ...(l.steady ? { steady: true } : {}), ...(l.cross ? { transition: [l.cross.in?.type, l.cross.out?.type].filter(Boolean) } : {}), effects: l.look?.effects.map((e) => e.type) ?? [], masks: l.look?.masks.length ?? 0 })),
+    };
   }
 
   /** Рисует кадр i. Номера идут подряд. */

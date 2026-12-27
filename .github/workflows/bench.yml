@@ -47,6 +47,8 @@ jobs:
           MODE: ${{ inputs.mode || (startsWith(github.ref_name, 'bench/') && github.ref_name != 'bench/quick' && (github.ref_name == 'bench/long' && 'long' || 'first') || 'quick') }}
           RUNS: ${{ inputs.runs || '3' }}
           MINUTES: ${{ inputs.minutes || '30' }}
+          # Во время долгой игры ролик правят раз в секунду.
+          EDITS: '1000'
       # Отчёт целиком есть в логе. Отправка файла однажды зависла на 11 минут, поэтому ждём её недолго.
       - if: always()
         timeout-minutes: 1

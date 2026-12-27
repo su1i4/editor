@@ -82,6 +82,11 @@ export class FontBook {
     }
     return { cut, slant: pick.slant };
   }
+  /** Каких букв в самом шрифте нет: на их месте встанет запасной. Шрифт ещё не приехал: пусто. */
+  lacks(id: string, text: string): string[] {
+    const own = this.cut(id, { weight: 400, italic: false });
+    return own ? [...new Set(text)].filter((c) => !/\s/.test(c) && !own.cut.has(c.codePointAt(0)!)) : [];
+  }
   /** Шрифт стиля, за ним запасные: сначала тот, где точно есть ң, ө, ү, потом эмодзи. */
   chain(s: TextStyle): { cut: Cut; slant: boolean }[] {
     return [s.font, DEFAULT_FONT, EMOJI_FONT].flatMap((id) => this.cut(id, s) ?? []);

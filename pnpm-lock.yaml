@@ -111,6 +111,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@editor/checks':
+        specifier: workspace:*
+        version: link:../../packages/checks
       '@editor/engine':
         specifier: workspace:*
         version: link:../../packages/engine
@@ -246,6 +249,15 @@ importers:
       mediabunny:
         specifier: ^1.66.8
         version: 1.66.8
+
+  packages/checks:
+    dependencies:
+      '@editor/schema':
+        specifier: workspace:*
+        version: link:../schema
+      '@editor/timeline':
+        specifier: workspace:*
+        version: link:../timeline
 
   packages/engine:
     dependencies:

@@ -186,7 +186,7 @@ function History() {
       <li><button type="button" className="w-full rounded px-2 py-1.5 text-left hover:bg-raised" onClick={() => go(-past.length)}>{t('historyStart')}</button></li>
       {list.map(({ e, steps }) => (
         <li key={e.id}>
-          <button type="button" aria-current={steps === 0 || undefined} onClick={() => go(steps)} className={`w-full rounded px-2 py-1.5 text-left hover:bg-raised aria-[current]:bg-raised ${steps > 0 ? 'text-muted' : ''}`}>{t(`commands.${e.command.split('.')[1]}`)}</button>
+          <button type="button" aria-current={steps === 0 || undefined} onClick={() => go(steps)} className={`w-full rounded px-2 py-1.5 text-left hover:bg-raised aria-[current]:bg-raised ${steps > 0 ? 'text-muted' : ''}`}>{e.label ?? t(`commands.${e.command.split('.')[1]}`)}</button>
         </li>
       ))}
     </ol>

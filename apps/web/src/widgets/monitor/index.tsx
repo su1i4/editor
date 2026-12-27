@@ -163,7 +163,7 @@ export function Monitor({ which, onSnapshot, snapshotBusy, readOnly = false }: {
             <IconButton label={t('guides')} on={guides} onClick={() => s.ui.setState({ guides: !guides })}><Icon d="M2 2h12v12H2zm1.500 1.500v9h9v-9zM5 5h6v6H5zm1 1v4h4V6z" /></IconButton>
             <IconButton label={t('snapshot')} disabled={idle || snapshotBusy} onClick={() => onSnapshot?.()}><Icon d="M5.500 3 6.500 1.500h3l1 1.500H14v10H2V3zM8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm0 1.500a1.500 1.500 0 1 1 0 3 1.500 1.500 0 0 1 0-3z" /></IconButton>
             <select aria-label={t('quality')} title={t('quality')} value={quality} onChange={(e) => s.setQuality(Number(e.target.value))} className="h-8 rounded bg-raised px-1">
-              {QUALITY.map((q) => <option key={q} value={q}>{q === 0 ? t('auto') : q === 1 ? t('full') : `1/${1 / q}`}</option>)}
+              {QUALITY.map((q) => <option key={q} value={q}>{q === 0 ? (which === 'program' && quality === 0 && stats && stats.quality < 1 ? `${t('auto')} 1/${1 / stats.quality}` : t('auto')) : q === 1 ? t('full') : `1/${1 / q}`}</option>)}
             </select>
           </>
         )}

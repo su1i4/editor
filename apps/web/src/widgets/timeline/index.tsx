@@ -4,7 +4,7 @@ import { isSoundEffect, FRAME_RATE_KEYS, PRESET_KEYS, transitionDef, type Tick, 
 import { addSequence, addTrack, cutsOf, markersToChapters, markersToCsv, nearestCut, removeSequence, removeTrack, renameSequence, sequenceEnd, syncOffsets, updateTrack } from '@editor/timeline';
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { clipsOnBeats, DRAG, DRAG_EFFECT, DRAG_TRANSITION, isSound, transitionPrefs, Icon, IconButton, TOOLS, useEditor, useEditorState, useSequence, type Tool } from '@/features/editor';
+import { clipsOnBeats, copySequence, DRAG, duplicateSequence, pasteSequence, DRAG_EFFECT, DRAG_TRANSITION, isSound, transitionPrefs, Icon, IconButton, TOOLS, useEditor, useEditorState, useSequence, type Tool } from '@/features/editor';
 import { useUploads } from '@/features/upload';
 import { Button, Dialog, Menu, SelectField, TextField } from '@/shared/ui';
 import { draw } from './draw';
@@ -22,7 +22,7 @@ const TOOL_ICON: Record<Tool, string> = {
 };
 const TOOL_KEY: Record<Tool, string> = { select: 'KeyV', forward: 'KeyA', ripple: 'KeyB', roll: 'KeyN', rate: 'KeyR', razor: 'KeyC', slip: 'KeyY', slide: 'KeyU' };
 
-export function Timeline() {
+export function Timeline({ workspaceId }: { workspaceId: string }) {
   const t = useTranslations('editor');
   const s = useEditor();
   const { doc, sequence } = useSequence();
@@ -43,7 +43,7 @@ export function Timeline() {
         ))}
         <span className="mx-1 h-5 w-px bg-line" />
         <IconButton label={t('keys.snap')} hot="KeyS" on={snapping} onClick={() => s.ui.setState({ snapping: !snapping })}><Icon d="M3 2h3v6a2 2 0 0 0 4 0V2h3v6A5 5 0 0 1 3 8zm0 2h3V3H3zm7 0h3V3h-3z" /></IconButton>
-        <Tabs readOnly={readOnly} />
+        <Tabs workspaceId={workspaceId} readOnly={readOnly} />
         <select aria-label={t('trackSize')} title={t('trackSize')} value={trackSize} onChange={(e) => s.ui.setState({ trackSize: e.target.value as typeof trackSize })} className="ml-auto h-8 rounded bg-raised px-1.5 text-sm">
           {(['small', 'medium', 'large'] as const).map((v) => <option key={v} value={v}>{t(`sizes.${v}`)}</option>)}
         </select>
@@ -391,7 +391,7 @@ function Header({ row, readOnly }: { row: Row; readOnly: boolean }) {
   );
 }
 
-function Tabs({ readOnly }: { readOnly: boolean }) {
+function Tabs({ workspaceId, readOnly }: { workspaceId: string; readOnly: boolean }) {
   const t = useTranslations('editor');
   const p = useTranslations('projects');
   const app = useTranslations('app');
@@ -422,6 +422,9 @@ function Tabs({ readOnly }: { readOnly: boolean }) {
         <Menu label={t('sequenceMenu')} items={[
           { label: t('newSequence'), onSelect: () => setAsk('new') },
           { label: t('renameSequence'), onSelect: () => setAsk('rename') },
+          { label: t('duplicateSequence'), onSelect: () => duplicateSequence(s, t('copyName', { name: doc.sequences[current]!.name })) },
+          { label: t('copySequence'), onSelect: () => void copySequence(s, workspaceId).catch((e) => s.report(e)) },
+          { label: t('pasteSequence'), onSelect: () => void pasteSequence(s, workspaceId) },
           { label: t('removeSequence'), danger: true, onSelect: () => { try { void s.doc.run(removeSequence, { id: current }); } catch (e) { s.report(e); } } },
         ]} />
       )}

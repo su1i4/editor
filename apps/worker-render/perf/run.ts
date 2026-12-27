@@ -17,6 +17,8 @@ const RUNS = Number(process.env.RUNS ?? 3);
 const MODE = process.env.MODE ?? 'quick';
 const MINUTES = Number(process.env.MINUTES ?? 5);
 const CPU_OK = process.env.ALLOW_CPU === '1';
+/** Раз в сколько миллисекунд править ролик во время долгой игры. 0: не править. */
+const EDITS = Number(process.env.EDITS ?? 0);
 const PLAY = Number(process.env.PLAY ?? 19);
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -176,7 +178,7 @@ if (MODE === 'long') {
   await part('Долгая игра', () => session(async (call, browser, page) => {
     const seconds = MINUTES * 60;
     long = { seconds, samples: [] };
-    await call('longStart', { seconds });
+    await call('longStart', { seconds, editsMs: EDITS });
     const t0 = Date.now();
     // Свидетель со стороны: этот процесс с Chrome не связан. Опоздал он, значит заминка у всей машины.
     const lags: { at: number; lateMs: number }[] = [];
@@ -185,6 +187,8 @@ if (MODE === 'long') {
     while (Date.now() - t0 < seconds * 1000) {
       await new Promise((r) => setTimeout(r, 10_000));
       const s = await call('longState');
+      report.edits = s.edits;
+      report.quality = Math.min((report.quality as number | undefined) ?? 1, s.stats.quality);
       if (s.failure || !s.playing) throw new Error(s.failure || `Плеер остановился на ${s.at} с`);
       const d = s.stats.dropped;
       long.samples.push({ at: Math.round(s.at), expected: s.stats.expected, lost: d.decoder + d.gpu + d.thread, dropped: d, driftMs: s.stats.clockErrorMs, openFrames: s.stats.openFrames, memory: await memory(browser) });
@@ -209,6 +213,8 @@ if (MODE === 'long') {
       cold: await part('Новые эффекты и переходы', () => call('playback', { kind: 'cold', proxy: true, seconds: PLAY })),
       flow: await part('Замедление с дорисовкой', () => call('playback', { kind: 'flow', proxy: true, seconds: Math.min(10, PLAY) })),
       mixer: await part('Микшер', () => call('playback', { kind: 'mixer', proxy: true, seconds: Math.min(12, PLAY) })),
+      track: await part('Трекинг маски', () => call('track')),
+      keyed: await part('Хромакей и маска с трекингом', () => call('playback', { kind: 'keyed', proxy: true, seconds: Math.min(12, PLAY) })),
       original: await part('3 слоя, оригинал 4K', () => call('playback', { kind: 'main', proxy: false, seconds: Math.min(12, PLAY) })),
       response: await part('Старт и перемотка', () => call('response', { starts: Number(process.env.STARTS ?? 10), seeks: Number(process.env.SEEKS ?? 30) })),
       export: await part('Экспорт', () => call('export', { seconds: Number(process.env.EXPORT ?? 10) })),
@@ -260,6 +266,7 @@ function finish(stop = '') {
       ['из них видеокарта', 'cold.dropped.gpu', 0, '', null], ['из них поток', 'cold.dropped.thread', 0, '', null],
       ['Замедление с дорисовкой 1080p, потеря, %', 'flow.lostPercent', 2, 'до 0,5', 0.5], ['видеокарта на кадр, мс, p95', 'flow.gpuMsP95', 1, 'до 33', 33],
       ['3 слоя и микшер с эффектами, потеря, %', 'mixer.lostPercent', 2, 'до 0,5', 0.5], ['уход картинки от звука, мс', 'mixer.driftMs', 1, 'до 20', 20],
+      ['Хромакей и перо с трекингом, потеря, %', 'keyed.lostPercent', 2, 'до 0,5', 0.5], ['видеокарта на кадр, мс, p95', 'keyed.gpuMsP95', 1, 'до 33', 33], ['Трекинг маски, кадров в секунду', 'track.framesPerSecond', 0, '', null],
       ['3 слоя из оригиналов 4K, потеря кадров, %', 'original.lostPercent', 2, 'для сведения', null],
       ['Старт, p95, мс', 'response.start.p95', 0, 'до 150', 150],
       ['Перемотка по прокси, p95, мс', 'response.proxy.p95', 0, 'до 100', 100],
@@ -276,14 +283,14 @@ function finish(stop = '') {
       const mid = ok[Math.floor(ok.length / 2)];
       lines.push(`| ${name} | ${xs.map((x) => n(x, digits)).join(' | ')} | ${n(mid, digits)} | ${goal} | ${max === null ? '' : mid !== undefined && ok.length === runs.length && mid <= max ? 'да' : '**нет**'} |`);
     }
-    lines.push('', 'Где терялись кадры (секунда ролика и причина):', '', ...runs.flatMap((r, i) => ['basic', 'main', 'cold', 'flow', 'mixer', 'original'].map((k) => `- замер ${i + 1}, ${k}: \`${JSON.stringify(at(r, `${k}.places`) ?? {})}\``)), '');
+    lines.push('', 'Где терялись кадры (секунда ролика и причина):', '', ...runs.flatMap((r, i) => ['basic', 'main', 'cold', 'flow', 'mixer', 'keyed', 'original'].map((k) => `- замер ${i + 1}, ${k}: \`${JSON.stringify(at(r, `${k}.places`) ?? {})}\``)), '');
     const errors = runs.flatMap((r, i) => Object.entries(r).filter(([, v]) => (v as { error?: string } | null)?.error).map(([k, v]) => `- замер ${i + 1}, ${k}: ${(v as { error: string }).error}`));
     if (errors.length) lines.push('## Ошибки', '', ...errors, '');
   }
   if (long?.samples.length) {
     const [a, z] = [long.samples[Math.min(5, long.samples.length - 1)]!, long.samples.at(-1)!];
     lines.push('## Долгая игра', '', `Играл ${Math.round(long.seconds / 60)} мин. Потеряно ${z.lost} из ${z.expected} (${n((100 * z.lost) / z.expected, 2)}%): декодер ${z.dropped.decoder}, видеокарта ${z.dropped.gpu}, поток ${z.dropped.thread}.`,
-      `Самый большой уход картинки от звука: ${n(z.driftMs)} мс. Память с ${a.at}-й секунды: ${a.memory.total} → ${z.memory.total} МБ (${n((100 * (z.memory.total! - a.memory.total!)) / a.memory.total!)}%). Незакрытых кадров: ${report.leakedFrames}.`, '',
+      `Самый большой уход картинки от звука: ${n(z.driftMs)} мс. Память с ${a.at}-й секунды: ${a.memory.total} → ${z.memory.total} МБ (${n((100 * (z.memory.total! - a.memory.total!)) / a.memory.total!)}%). Незакрытых кадров: ${report.leakedFrames}.`, ...(report.edits ? [`Правки во время игры: \`${JSON.stringify(report.edits)}\`. Самое низкое качество картинки: ${n(report.quality, 3)}.`] : []), '',
       '| Секунда | Потеряно | Уход, мс | Память, МБ | Страница и воркеры, МБ | Видеокарта, МБ | Кадров открыто |', '|---|---|---|---|---|---|---|', ...long.samples.filter((_, i, all) => i % Math.max(3, Math.ceil(all.length / 24)) === 0).map((s) => `| ${s.at} | ${s.lost} | ${n(s.driftMs)} | ${s.memory.total} | ${s.memory.renderer} | ${s.memory['gpu-process']} | ${s.openFrames} |`), '');
   }
   const hs = report.heap as { at: number; heap: Record<string, number>; memory: Record<string, number> }[] | undefined;

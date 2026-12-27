@@ -158,6 +158,12 @@ test('нет исходника: понятный отказ без повтор
   broken.mediaRefs.a!.assetId = uuid();
   const r = await finished(await submit({ format: 'h264' }, 0, 30, broken));
   assert.deepEqual([r.status, r.error_code, r.attempts], ['failed', 'MEDIA_MISSING', 1], lines.join('\n'));
+  // В журнале всё для разбора: кадр, слои, видеокарта, память. Подписанных ссылок там нет.
+  const silent = await finished(await submit({ format: 'h264', sound: false }, 0, 30, broken));
+  const log = lines.find((l) => l.includes(silent.id) && l.includes('"where"'))!;
+  const story = JSON.parse(log.slice(log.indexOf('\n')));
+  assert.deepEqual([story.where.frame, story.where.layers.length > 0, !!story.where.adapter.vendor, story.memoryMb.renderer > 20, story.machine.freeMb > 0, story.frames.total], [0, true, true, true, true, 30]);
+  assert.ok(!/X-Amz-Signature=[0-9a-f]/.test(log));
 });
 
 test('отмена, упавший Chrome, остановка воркера', { timeout: 280_000 }, async () => {
@@ -170,6 +176,7 @@ test('отмена, упавший Chrome, остановка воркера', {
   assert.equal((await row(canceled)).storage_key, null);
   execFileSync('pkill', ['-KILL', '-f', '[p]uppeteer_dev_chrome_profile']);
   await new Promise((r) => setTimeout(r, 4000));
+  assert.ok(lines.some((l) => l.includes(next) && /сигнал SIGKILL/.test(l) && /"done": \d+/.test(l)), 'падение Chrome описано в журнале');
   // Остановка посреди работы: задача вернулась в очередь и доделалась следующим воркером.
   await worker.stop();
   assert.equal((await row(next)).status, 'queued');

@@ -1,4 +1,5 @@
-import { appendFile, writeFile } from 'node:fs/promises';
+import { appendFile, statfs, writeFile } from 'node:fs/promises';
+import { freemem, loadavg } from 'node:os';
 import path from 'node:path';
 import { EXPORT_FORMATS, frameDuration, ticksToSeconds, type ExportError, type ProjectDoc, type ResolvedExport } from '@editor/schema';
 import { openBridge } from './bridge.js';
@@ -73,6 +74,11 @@ export async function render(o: RenderInput): Promise<string> {
   let page: RenderPage | null = null;
   const abort = () => void page?.close();
   signal.addEventListener('abort', abort);
+  /** Подробности сбоя одной записью: что рисовали, чем, сколько было памяти и что сказал Chrome. */
+  const trouble = async (name: string, n: number, e: unknown, p: RenderPage | null) => `${name}, попытка ${n} из ${TRIES}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}\n${JSON.stringify({
+    settings: s, frames: { done: drawn, total }, where: e instanceof PageError ? e.where : undefined, error: e instanceof PageError ? [e.code, e.message] : e instanceof Error ? e.stack : String(e),
+    ...(p ? await p.story() : {}), machine: { freeMb: Math.round(freemem() / 2 ** 20), load: loadavg().map((x) => Math.round(x * 100) / 100), nodeMb: Math.round(process.memoryUsage().rss / 2 ** 20), diskFreeMb: await statfs(dir).then((d) => Math.round((d.bavail * d.bsize) / 2 ** 20), () => null) },
+  }, null, 1)}`;
   /** Сбой одного куска повторяет только его, с новым браузером. */
   const attempt = async (name: string, f: (p: RenderPage) => Promise<void>) => {
     for (let n = 1; ; n++) {
@@ -82,10 +88,10 @@ export async function render(o: RenderInput): Promise<string> {
         return await f(page);
       } catch (e) {
         signal.throwIfAborted();
+        o.log(await trouble(name, n, e, page));
         await page?.close();
         page = null;
         if (e instanceof PageError && FINAL.has(e.code)) throw new RenderRejected(e.code as ExportError, e.message);
-        o.log(`${name}, попытка ${n}: ${e instanceof Error ? e.message : String(e)}`);
         if (n >= TRIES) throw e;
       }
     }

@@ -76,7 +76,7 @@ export function startRenderWorker(o: RenderWorkerOptions) {
           const { rows } = await db.query('SELECT id FROM fonts WHERE workspace_id = $1 AND id::text = $2', [row.workspace_id, key.slice(2)]);
           return rows.length ? storage.bytes(`${fontPrefix(row.workspace_id, key.slice(2))}font`) : null;
         },
-        document, sequenceId: row.sequence_id, from: Number(row.range_from), to: Number(row.range_to), settings, dir, signal, log, browser: o.browser,
+        document, sequenceId: row.sequence_id, from: Number(row.range_from), to: Number(row.range_to), settings, dir, signal, log: (line) => log(`экспорт ${row.id}: ${line}`), browser: o.browser,
         sources: Object.fromEntries(known.map((r) => {
           const color = colorFix(files.find((a) => a.id === r.assetId)?.meta?.video, r.interpretation.colorSpace);
           return [r.id, { image: r.kind === 'image', ...(color ? { color } : {}) }];

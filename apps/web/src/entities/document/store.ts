@@ -2,11 +2,15 @@ import { checkInvariants, documentSchema, savedDocumentSchema, type ProjectDoc }
 import { apply, CommandError, COMMANDS, diff, execute, invert, type Change, type Command } from '@editor/timeline';
 import type { z } from 'zod';
 import { api, ApiError } from '@/shared/api/client';
-import { abandonedDrafts, DraftSlot, type Op } from './draft';
+import { abandonedDrafts, DraftSlot, type CommandOp, type Op } from './draft';
 
 export type Loaded = z.output<typeof documentSchema>;
 export type SaveState = 'saved' | 'saving' | 'offline';
-export type HistoryEntry = { id: number; command: string; changes: Change[] };
+/** label: подпись пачки, например «ИИ: убрал паузы, 14». У одиночной команды её название. */
+export type HistoryEntry = { id: number; command: string; label?: string; changes: Change[] };
+/** Одна команда пачки. seed можно задать, тогда новые id известны заранее. */
+export type BatchOp = { command: Command; args: unknown; seed?: string };
+export const op = <A extends z.ZodType>(command: Command<A>, args: z.input<A>, seed?: string): BatchOp => ({ command: command as unknown as Command, args, ...(seed ? { seed } : {}) });
 type Pending = { op: Op; saved?: Promise<void>; resolve: () => void; reject: (e: unknown) => void };
 
 /** Первая правка уходит почти сразу, следующие собираются в пачки: каждое сохранение хранит весь документ. */
@@ -17,6 +21,30 @@ const HISTORY_LIMIT = 1000;
 /** Такие отказы проходят сами или после входа. Правки при этом лежат на диске, терять их нельзя. */
 const TEMPORARY = new Set<string>(['NETWORK', 'RATE_LIMITED', 'INTERNAL', 'STORAGE_UNAVAILABLE', 'UNAUTHORIZED']);
 
+/** Клипы и файлы не меняются на месте: их текст помним, при сохранении заново пишем только правленое. */
+const written = new WeakMap<object, string>();
+const FLAT_DEPTH = 5;
+function* textOf(value: unknown, depth = 0): Generator<string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) { yield JSON.stringify(value) ?? 'null'; return; }
+  if (depth >= FLAT_DEPTH) {
+    let s = written.get(value);
+    if (s === undefined) written.set(value, (s = JSON.stringify(value)));
+    yield s;
+    return;
+  }
+  let first = true;
+  yield '{';
+  for (const [k, v] of Object.entries(value)) {
+    if (v === undefined) continue;
+    yield `${first ? '' : ','}${JSON.stringify(k)}:`;
+    yield* textOf(v, depth + 1);
+    first = false;
+  }
+  yield '}';
+}
+/** Тело запроса частями: на 3000 клипов JSON.stringify и копия строки держали бы страницу 130 мс. */
+export const jsonBlob = (value: unknown) => new Blob([...textOf(value)], { type: 'application/json' });
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function replay(doc: ProjectDoc, op: Op): ProjectDoc {
@@ -26,6 +54,7 @@ function replay(doc: ProjectDoc, op: Op): ProjectDoc {
     if (checkInvariants(next).length) throw new CommandError('BLOCKED');
     return next;
   }
+  if (op.kind === 'batch') return op.ops.reduce(replay, doc);
   const command = COMMANDS.get(op.id);
   if (!command) throw new CommandError('NOT_FOUND');
   return execute(doc, command, op.args, op.seed);
@@ -95,6 +124,26 @@ export class DocumentStore {
       this.redoStack = [];
     }
     return this.commit(next, { kind: 'command', id: command.id, args, seed });
+  }
+
+  /**
+   * Пачка команд: один шаг отмены с подписью, всё или ничего. Отказ любой команды бросает CommandError, документ не меняется.
+   * После обрыва сети и при чужих правках пачка тоже повторяется целиком.
+   */
+  runBatch(list: readonly BatchOp[], label: string): Promise<void> {
+    if (this.readOnly) throw new CommandError('READ_ONLY');
+    const ops: CommandOp[] = [];
+    let next = this.doc;
+    for (const { command, args, seed = crypto.randomUUID() } of list) {
+      const made = execute(next, command, args, seed);
+      if (made === next) continue;
+      ops.push({ kind: 'command', id: command.id, args, seed });
+      next = made;
+    }
+    if (!ops.length) return Promise.resolve();
+    this.undoStack = [...this.undoStack.slice(-HISTORY_LIMIT + 1), { id: this.nextId++, command: ops[0]!.id, label, changes: diff(this.doc, next) }];
+    this.redoStack = [];
+    return this.commit(next, ops.length === 1 ? ops[0]! : { kind: 'batch', ops, label });
   }
 
   undo(): boolean { return this.travel('undo'); }
@@ -181,7 +230,7 @@ export class DocumentStore {
       await this.writeDraft();
       try {
         const { version } = await api(`/projects/${this.projectId}/document`, {
-          method: 'PUT', body: { baseVersion: this.base.version, saveId, document }, schema: savedDocumentSchema,
+          method: 'PUT', body: jsonBlob({ baseVersion: this.base.version, saveId, document }), schema: savedDocumentSchema,
         });
         this.landed({ version, saveId, document }, count);
         failures = 0;

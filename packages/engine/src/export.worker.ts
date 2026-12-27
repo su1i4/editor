@@ -12,7 +12,6 @@ import {
 import type { ExportEvent, ExportMessage, ExportRequest } from './export';
 import { downmix } from './dsp/mix';
 import { ExportFailure, FramePipeline } from './frames';
-import type { Scene } from './scene';
 import { frameLedger, refreshUrls } from './source';
 import { WebpAnimation } from './webp';
 
@@ -319,36 +318,41 @@ async function exportAnimation(r: ExportRequest): Promise<Extract<ExportEvent, {
 }
 
 /** Доля пересвеченных точек на нескольких кадрах ролика (EX-03). */
+/** Пять снимков в секунду подряд, маленькие: видно пересвет, чёрный и замерший кадр. Берём прокси, для этого его хватает. */
 async function measure(r: Extract<ExportMessage, { type: 'measure' }>): Promise<ExportEvent> {
-  const SHOTS = 24;
-  const [w, h] = [320, 180];
-  const step = Math.max(1, Math.floor((r.to - r.from) / SHOTS));
-  let worst = 0;
-  let worstAt = r.from;
-  // Каждый снимок сам себе ролик из одного кадра: так далёкие кадры не читаются подряд.
-  const scene: Scene = r.scene;
-  for (let k = 0; k < SHOTS && r.from + k * step < r.to; k++) {
-    const from = r.from + k * step;
-    const p = await FramePipeline.create({ scene, sources: r.sources, from, count: 1, width: w, height: h, fps: scene.fps, fit: 'fit', alpha: false, forceCopy: r.forceCopy, allowProxy: true, readback: true, luts: r.luts, fonts: r.fonts });
-    try {
-      await p.render(0);
+  const [w, h] = [192, 108];
+  const step = 48_000;
+  const count = Math.max(1, Math.floor((r.to - r.from) / step));
+  const sources = Object.fromEntries(Object.entries(r.sources).map(([id, s]) => [id, s.proxy ? { ...s, original: s.proxy } : s]));
+  const p = await FramePipeline.create({ scene: r.scene, sources, from: r.from, count, width: w, height: h, fps: { num: 5, den: 1 }, fit: 'fit', alpha: false, forceCopy: r.forceCopy, allowProxy: true, readback: true, luts: r.luts, fonts: r.fonts });
+  const out: Extract<ExportEvent, { type: 'measured' }> = { type: 'measured', worst: 0, worstAt: r.from, hot: [], dark: [], frozen: [] };
+  const mark = (list: { from: number; to: number }[], k: number) => { const from = r.from + k * step; const last = list.at(-1); if (last?.to === from) last.to = from + step; else list.push({ from, to: from + step }); };
+  let before: Uint8Array | null = null;
+  try {
+    for (let k = 0; k < count; k++) {
+      await p.render(k);
       const px = await p.renderer.pixels();
       const { stride } = p.renderer.pixelLayout;
-      let hot = 0;
+      let [hot, bright, moved] = [0, 0, 0];
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const o = y * stride + x * 4;
-        if (px[o]! >= 254 && px[o + 1]! >= 254 && px[o + 2]! >= 254) hot++;
+        const [a, b, c] = [px[o]!, px[o + 1]!, px[o + 2]!];
+        if (a >= 254 && b >= 254 && c >= 254) hot++;
+        if (a > 20 || b > 20 || c > 20) bright++;
+        if (before) moved += Math.abs(a - before[o]!) + Math.abs(b - before[o + 1]!) + Math.abs(c - before[o + 2]!);
       }
-      if (hot / (w * h) > worst) {
-        worst = hot / (w * h);
-        worstAt = from;
-      }
-    } finally {
-      await p.dispose();
+      const share = hot / (w * h);
+      if (share > out.worst) { out.worst = share; out.worstAt = r.from + k * step; }
+      if (share > 0.05) mark(out.hot, k);
+      if (bright < w * h * 0.002) mark(out.dark, k);
+      else if (before && moved / (w * h * 3) < 0.05) mark(out.frozen, k);
+      before = px;
+      progress((k + 1) / count);
     }
-    progress((k + 1) / SHOTS);
+  } finally {
+    await p.dispose();
   }
-  return { type: 'measured', hot: worst, at: worstAt };
+  return out;
 }
 
 self.onmessage = async ({ data }: MessageEvent<ExportMessage>) => {

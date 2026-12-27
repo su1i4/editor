@@ -189,3 +189,9 @@ export const removeTransitions = defineCommand({
     return e.finish({ transitions: Object.fromEntries(Object.entries(e.seq.transitions).filter(([k]) => !gone.has(k))) });
   },
 });
+
+/** Переходы, которым не хватает материала за краем клипов, и сколько его не хватает. */
+export function shortTransitions(doc: ProjectDoc, sequenceId: string): { id: string; lack: Tick }[] {
+  const e = new SequenceEdit(doc, sequenceId, { newId: () => '' });
+  return Object.values(e.seq.transitions).flatMap((t) => { const m = missingHandles(e, t); return m.tail + m.head > 0 ? [{ id: t.id, lack: m.tail + m.head }] : []; });
+}

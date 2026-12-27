@@ -34,7 +34,7 @@ export type ExportEvent =
   | { type: 'progress'; value: number }
   | { type: 'sound'; from: Tick; to: Tick }
   | { type: 'done'; file: Blob; capture: 'canvas' | 'readback' | null; frames: number; openFrames: number; /** Куда ушло время, мс. */ timings?: Record<string, number> }
-  | { type: 'measured'; hot: number; at: Tick }
+  | { type: 'measured'; worst: number; worstAt: Tick; hot: Place[]; dark: Place[]; frozen: Place[] }
   | { type: 'error'; code: ExportError; message: string };
 export type ExportResult = Extract<ExportEvent, { type: 'done' }>;
 
@@ -144,12 +144,14 @@ export function startExport(request: Omit<ExportRequest, 'type'>, o: Hooks = {})
   };
 }
 
-export type Measured = { hot: number; hotAt: Tick; lufs: number | null; peakDb: number };
+type Place = { from: Tick; to: Tick };
+/** worst: какая доля самого пересвеченного кадра белая. hot, dark, frozen: где пересвет, чёрный и замерший кадр. */
+export type Measured = { worst: number; worstAt: Tick; hot: Place[]; dark: Place[]; frozen: Place[]; lufs: number | null; peakDb: number };
 /** Пересвет и громкость до экспорта. Звук считается весь, картинка по нескольким кадрам. */
 export async function measureScene(a: { scene: Scene; sources: Record<string, SourceSpec>; from: Tick; to: Tick; luts?: Luts; fonts?: FontBytes; forceCopy: boolean }, o: Hooks = {}): Promise<Measured> {
   const picture = a.scene.layers.length
     ? start<Extract<ExportEvent, { type: 'measured' }>>({ type: 'measure', ...a }, null, a.scene, { signal: o.signal }).done
-    : Promise.resolve({ hot: 0, at: a.from });
+    : Promise.resolve({ worst: 0, worstAt: a.from, hot: [], dark: [], frozen: [] });
   const mixer = new AudioMixer();
   const meter = new LoudnessMeter();
   try {
@@ -169,7 +171,42 @@ export async function measureScene(a: { scene: Scene; sources: Record<string, So
     mixer.dispose();
   }
   const p = await picture;
-  return { hot: p.hot, hotAt: p.at, lufs: meter.integrated, peakDb: meter.peakDb };
+  return { worst: p.worst, worstAt: p.worstAt, hot: p.hot, dark: p.dark, frozen: p.frozen, lufs: meter.integrated, peakDb: meter.peakDb };
+}
+
+/** CH-09. Насколько речь громче музыки там, где говорят. Меряем то, что слышно, вместе с ручками и ключами. */
+export async function measureBalance(scene: Scene, speech: readonly string[], music: readonly string[], sources: Record<string, SourceSpec>, o: Hooks = {}): Promise<(Place & { itemId: string; db: number })[]> {
+  const clips = audioOf(scene);
+  const [talk, songs] = [clips.filter((c) => speech.includes(c.id)), clips.filter((c) => music.includes(c.id))];
+  if (!talk.length || !songs.length) return [];
+  const mixers = [new AudioMixer(), new AudioMixer()];
+  const files = await soundFiles({ ...scene, layers: [], audio: [...talk, ...songs] }, sources, false);
+  mixers.forEach((m) => m.setSources(files));
+  const parts = [talk, songs].map((audio): Scene => ({ ...scene, layers: [], audio }));
+  const [WINDOW, STEP] = [48_000, 10 * 240_000];
+  const out: (Place & { itemId: string; db: number })[] = [];
+  const power = (mix: AudioBuffer | null, at: number) => { let s = 0; for (const x of mix ? channelsOf(mix) : []) for (let i = at; i < Math.min(x.length, at + WINDOW); i++) s += x[i]! ** 2; return 10 * Math.log10(s / WINDOW + 1e-12); };
+  try {
+    for (const song of songs) {
+      for (let t = song.start; t < song.start + song.duration; t += STEP) {
+        o.signal?.throwIfAborted();
+        const end = Math.min(song.start + song.duration, t + STEP);
+        const [voice, tune] = await Promise.all(parts.map((p, i) => mixers[i]!.render(p, t, end)));
+        for (let at = 0; at < (end - t) / 5; at += WINDOW) {
+          const [v, m] = [power(voice!, at), power(tune!, at)];
+          // Паузы и тихая музыка не в счёт.
+          if (v < -45 || m < -60 || v - m >= 12) continue;
+          const from = t + at * 5;
+          const last = out.at(-1);
+          if (last?.itemId === song.id && last.to === from) { last.to = from + WINDOW * 5; last.db = Math.min(last.db, v - m); } else out.push({ from, to: from + WINDOW * 5, itemId: song.id, db: v - m });
+        }
+        o.onProgress?.((t - song.start) / song.duration);
+      }
+    }
+    return out;
+  } finally {
+    mixers.forEach((m) => m.dispose());
+  }
 }
 
 /** Громкость каждого клипа отдельно, вместе с его эффектами, но без затуханий. Для нормализации (AU-01). */

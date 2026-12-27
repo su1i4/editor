@@ -13,13 +13,18 @@ const send = async (path: string, body: Uint8Array<ArrayBuffer>, headers: Record
   if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
 };
 
+/** Последний начатый кадр: по нему видно, что рисовалось, когда всё упало. */
+let at: { pipeline: FramePipeline; i: number; first: number } | null = null;
+const where = () => (at ? { ...at.pipeline.report(at.i), frame: at.first + at.i } : undefined);
+
 /** Ошибку возвращаем значением: через границу браузера исключение теряет код. */
+let failedAt: ReturnType<typeof where>;
 const guard = <A extends unknown[]>(f: (...a: A) => Promise<void>) => async (...a: A): Promise<PageReply> => {
   try {
     await f(...a);
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: { code: e instanceof ExportFailure ? e.code : 'RENDER_FAILED', message: e instanceof Error ? (e.stack ?? e.message) : String(e) } };
+    return { ok: false, where: failedAt ?? where(), error: { code: e instanceof ExportFailure ? e.code : 'RENDER_FAILED', message: e instanceof Error ? (e.stack ?? e.message) : String(e) } };
   }
 };
 
@@ -48,6 +53,7 @@ const page = {
       const { bgra, stride } = pipeline.renderer.pixelLayout;
       let sent: Promise<void> = Promise.resolve();
       for (let i = 0; i < count; i++) {
+        at = { pipeline, i, first };
         await pipeline.render(i);
         const pixels = await pipeline.renderer.pixels();
         // Один кадр в пути: пока его пишут в FFmpeg, рисуется следующий.
@@ -57,7 +63,11 @@ const page = {
       }
       await sent;
       pipeline.check();
+    } catch (e) {
+      failedAt = where();
+      throw e;
     } finally {
+      at = null;
       await pipeline.dispose();
     }
   }),

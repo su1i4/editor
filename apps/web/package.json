@@ -8,9 +8,10 @@
     "build": "node scripts/vision.mjs && next build",
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --experimental-transform-types --no-warnings --test test/*.test.mjs"
   },
   "dependencies": {
+    "@editor/checks": "workspace:*",
     "@editor/engine": "workspace:*",
     "@editor/schema": "workspace:*",
     "@editor/timeline": "workspace:*",

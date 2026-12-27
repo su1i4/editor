@@ -296,6 +296,16 @@ test('10 000 случайных операций: без наложений и �
       if (k % 10 === 0) assert.deepEqual(t.execute(before, c, { sequenceId: b.id, ...a }, `op${n}-${k}`), b.doc);
     }
     projectDocSchema.parse(b.doc);
+    // Копия истерзанной секвенции рядом: ни одного общего id, та же раскладка, отмена убирает её целиком.
+    const messy = b.doc;
+    b.doc = t.execute(messy, t.insertSequence, { id: 'copy', name: 'Копия', ...t.packSequence(messy, b.id) }, `copy${n}`);
+    assert.deepEqual(checkInvariants(b.doc), []);
+    projectDocSchema.parse(b.doc);
+    assert.deepEqual(Object.keys(b.doc.sequences.copy.items).filter((id) => seq().items[id]), []);
+    const layout = (s) => Object.values(s.items).map((i) => [s.trackOrder.indexOf(i.trackId), i.start, i.duration, i.sourceIn, i.effects.length].join()).sort();
+    assert.deepEqual(layout(b.doc.sequences.copy), layout(seq()));
+    b.doc = t.apply(b.doc, t.invert(t.diff(messy, b.doc)));
+    assert.deepEqual(b.doc, messy);
     while (undo.length) b.doc = t.apply(b.doc, undo.pop());
     assert.deepEqual(b.doc, start);
     assert.equal(JSON.stringify(sorted(b.doc)), JSON.stringify(sorted(start)));

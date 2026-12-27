@@ -59,6 +59,8 @@ test('у каждой команды, причины отказа и клави�
   const { editor } = load('ru');
   for (const id of COMMANDS.keys()) assert.ok(editor.commands[id.split('.')[1]], id);
   for (const r of REASONS) assert.ok(editor.notice.reason[r], r);
+  const { PROBLEM_KEYS } = await import('@editor/checks');
+  for (const k of PROBLEM_KEYS) assert.ok(load('ru').export.checks[k], k);
   const source = readFileSync(new URL('../src/features/editor/hotkeys.ts', import.meta.url), 'utf8');
   const ids = [...source.matchAll(/\{ id: '(\w+)', group/g)].map((m) => m[1]);
   assert.ok(ids.length > 45);
@@ -66,7 +68,7 @@ test('у каждой команды, причины отказа и клави�
 });
 
 test('что экспортировать: метки, выделение, маркеры, пустые места', async () => {
-  const { rangesOf, emptySpans } = await import('../src/features/export/ranges.mjs');
+  const { rangesOf, emptySpans } = await import('@editor/checks');
   const m = (at, kind = 'note', duration = 0) => ({ at, kind, duration, name: `m${at}` });
   const s = { end: 100, marks: { in: 20, out: null }, selected: [{ start: 60, duration: 10 }, { start: 30, duration: 10 }], markers: [m(50), m(10), m(200)] };
   const short = (k, x = s) => rangesOf(k, x).map((r) => `${r.from}-${r.to}${r.name}`);

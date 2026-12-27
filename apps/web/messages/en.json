@@ -385,7 +385,10 @@
       "noSpeech": "No speech found near this music",
       "noBeats": "No steady rhythm found",
       "beatsFound": "Beats: {count}, tempo {tempo}",
-      "needBeats": "Find the beats first: select the music clip, type “Music”"
+      "needBeats": "Find the beats first: select the music clip, type “Music”",
+      "sequenceCopied": "Sequence copied. You can paste it into any project in this workspace.",
+      "noSequence": "Copy a sequence first",
+      "otherWorkspace": "This sequence is from another workspace, its files are not here"
     },
     "mismatch": {
       "title": "Different lengths",
@@ -614,7 +617,8 @@
       "setRoleKnob": "Processing by type",
       "duck": "Lower under speech",
       "setBeats": "Music beats",
-      "layOnBeats": "Clips on beats"
+      "layOnBeats": "Clips on beats",
+      "insertSequence": "Insert sequence"
     },
     "close": "Close",
     "adjustment": "Adjustment layer",
@@ -657,7 +661,11 @@
       "1": "Clips on beats, every",
       "2": "Clips on beats, every 2nd",
       "4": "Clips on beats, every 4th"
-    }
+    },
+    "duplicateSequence": "Duplicate sequence",
+    "copySequence": "Copy sequence",
+    "pasteSequence": "Paste sequence",
+    "copyName": "{name}, copy"
   },
   "export": {
     "title": "Export",
@@ -770,7 +778,30 @@
       "lutLost": "A LUT was deleted, the color will be without it",
       "fontMissing": "A title font did not download. Check your connection and open this window again",
       "fontLost": "A custom font was deleted, a fallback is used instead",
-      "personMissing": "The background is not removed: the person has not been found yet"
+      "personMissing": "The background is not removed: the person has not been found yet",
+      "gap": "Empty for {seconds} s",
+      "flash": "This shot flashes by: only {frames} frames",
+      "wordCut": "The word “{word}” is cut",
+      "repeat": "This part was already used, {seconds} s repeat",
+      "length": "It runs {now} s, the target is {need} s",
+      "captionFast": "Caption is too fast: {speed} characters per second, the limit is {limit}",
+      "captionLines": "Caption has more than {limit} lines",
+      "captionShort": "Caption is on screen for less than {seconds} s",
+      "captionZone": "Captions sit too close to the edge, the platform buttons will cover them. Leave {need}%",
+      "captionShift": "Caption is {ms} ms off the speech",
+      "letters": "The font lacks: {letters}",
+      "quiet": "Too quiet: {lufs} LUFS, platforms expect -14",
+      "loud": "Too loud: {lufs} LUFS, platforms expect -14",
+      "peak": "Peak at {db} dB may distort. Keep it under -1",
+      "musicLoud": "Music covers the speech: {db} dB apart, aim for 12",
+      "longShot": "This shot lasts {seconds} s, the norm is {limit}",
+      "transitionShort": "The transition lacks {frames} frames past the clip edge",
+      "faceCut": "A face is cut off for {seconds} s",
+      "dark": "Black for {seconds} s",
+      "frozen": "The picture freezes for {seconds} s",
+      "hot": "Blown highlights for {seconds} s",
+      "fileAbsent": "The required “{name}” is not in the edit",
+      "phraseAbsent": "The required line “{text}” is not in the edit"
     },
     "moreChecks": "And {count} more",
     "measure": "Check loudness and highlights",
@@ -778,7 +809,7 @@
     "measureFailed": "The check failed",
     "loudness": {
       "none": "No audible sound",
-      "quiet": "Quiet: {lufs} LUFS. YouTube usually needs −14",
+      "quiet": "Quiet: {lufs} LUFS. YouTube usually needs -14",
       "loud": "Loud: {lufs} LUFS. The platform will turn it down",
       "fine": "Loudness {lufs} LUFS",
       "clip": "Sound is clipping: peak {peak} dB"
@@ -938,7 +969,8 @@
       "titles": "Titles",
       "captions": "Captions",
       "color": "Color",
-      "mixer": "Mixer"
+      "mixer": "Mixer",
+      "checks": "Check"
     },
     "scopes": {
       "waveform": "Waveform",
@@ -2012,5 +2044,19 @@
     "dropRide": "Remove recording: {name}",
     "inserts": "Strip effects",
     "addInsert": "Add effect"
+  },
+  "checks": {
+    "found": "Notes: {count}",
+    "clean": "Nothing to fix",
+    "measure": "Measure sound and picture",
+    "measureAgain": "Measure again",
+    "stop": "Stop",
+    "hint": "Loudness, clipped highlights, black and frozen spots show up after measuring",
+    "done": "Measured",
+    "stale": "The edit changed after measuring, the numbers may be old",
+    "failed": "Measuring failed. Check that all files are present.",
+    "fix": "Fix",
+    "fixLabel": "Check: {what}",
+    "more": "Show {count} more"
   }
 }

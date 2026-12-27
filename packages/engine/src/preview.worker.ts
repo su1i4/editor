@@ -125,6 +125,7 @@ function dropCurrent(id: string) {
 
 let quality = 1;
 let autoQuality = 1;
+let calm = 0;
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
 
 function draw(layers: readonly Layer[], tick: Tick = currentTick) {
@@ -179,7 +180,7 @@ let lastFrame = -1;
 let firstFrameSent = false;
 let lastStatsAt = 0;
 let stats = emptyStats();
-let window = { frames: 0, gpu: 0 };
+let window = { frames: 0, drawn: 0, late: 0, cost: 0 };
 
 function emptyStats() {
   return { expected: 0, shown: 0, decoder: 0, gpu: 0, thread: 0 };
@@ -241,6 +242,11 @@ function loop() {
   const skipped = lastFrame < 0 || rate > 1 ? 0 : frame - lastFrame - 1;
   stats.expected += skipped + 1;
   stats.thread += skipped;
+  // Кадр считался дольше, чем живёт на экране: опоздали из-за видеокарты, а не из-за файла.
+  const lifeMs = (1000 * scene.fps.den) / scene.fps.num / Math.max(1, rate);
+  window.drawn++;
+  window.cost += renderer.lastGpuMs / lifeMs;
+  if (renderer.lastGpuMs > lifeMs) window.late += Math.max(1, skipped);
   lastFrame = frame;
   currentTick = frameToTick(frame, scene.fps);
 
@@ -283,20 +289,33 @@ function loop() {
     starved ||= got.starved;
   }
 
-  window.frames++;
+  window.frames += skipped + 1;
   if (renderer.pending >= MAX_GPU_QUEUE) {
     stats.gpu++;
-    window.gpu++;
+    window.late++;
   } else {
     draw(active);
     if (starved) stats.decoder++;
     else stats.shown++;
     firstFrame();
   }
-  if (window.frames >= 30) {
-    // Авто: видеокарта пропускает каждый десятый кадр, значит картинка для неё велика.
-    if (!quality && window.gpu >= 3) autoQuality = Math.max(1 / 8, autoQuality / 2);
-    window = { frames: 0, gpu: 0 };
+  // Окно меряем временем ролика, а не нарисованными кадрами: на слабой машине тридцать кадров рисовались бы полминуты.
+  if (window.frames >= scene.fps.num / scene.fps.den) {
+    if (!quality) {
+      // Во сколько раз кадр в среднем дороже своего времени на экране.
+      const cost = window.cost / Math.max(1, window.drawn);
+      // Авто: видеокарта не успевает каждый десятый кадр, значит картинка для неё велика.
+      if (window.late >= 3) {
+        // Вдвое мельче стоит вчетверо дешевле. Отстали в десять раз, значит ступеней сразу две.
+        const steps = Math.max(1, Math.ceil(Math.log2(Math.max(1, cost)) / 2));
+        autoQuality = Math.max(1 / 8, autoQuality / 2 ** steps);
+        calm = 0;
+      }
+      // Десять спокойных окон подряд и большой запас: тяжёлое место прошло. Вдвое крупнее стоит вчетверо дороже.
+      else if (autoQuality < 1 && cost < 0.15 && ++calm >= 10) { autoQuality *= 2; calm = 0; }
+      else if (cost >= 0.15) calm = 0;
+    }
+    window = { frames: 0, drawn: 0, late: 0, cost: 0 };
   }
   sendStats();
 }
@@ -313,6 +332,7 @@ function sendStats(force = false) {
     openFrames: frameLedger.open,
     peakFrames: frameLedger.peak,
     clockErrorMs,
+    quality: quality || autoQuality,
   };
   post({ type: 'stats', stats: value });
 }
@@ -531,7 +551,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewRequest>) => {
       endTick = data.end;
       currentTick = data.tick;
       stats = emptyStats();
-      window = { frames: 0, gpu: 0 };
+      window = { frames: 0, drawn: 0, late: 0, cost: 0 };
       clockErrorMs = 0;
       lastFrame = -1;
       lastStatsAt = 0;

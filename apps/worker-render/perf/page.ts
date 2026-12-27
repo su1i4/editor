@@ -1,5 +1,6 @@
-import { compileSequence, measureEffects, Player, startExport, type PreviewStats, type SourceSpec } from '@editor/engine';
+import { compileSequence, maskOutline, measureEffects, Player, runVision, startExport, type PreviewStats, type SourceSpec } from '@editor/engine';
 import { defaultExport, resolveExport, type ProjectDoc } from '@editor/schema';
+import { addEffect, apply, diff, execute, invert, moveItems, setMaskTrack, setProperty, splitItems, type Change } from '@editor/timeline';
 import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input } from 'mediabunny';
 import { BLOCK, makeProject } from './project';
 
@@ -119,7 +120,63 @@ async function decoder(name: string) {
   }
 }
 
+/** Сцена с маской, которую провёл трекер. Без него маска стоит на месте. */
+let tracked: ProjectDoc | null = null;
+
+/** Правки, как их делает человек, пока ролик играет: ползунок, эффект, рез, сдвиг, отмена. Те же команды и та же сборка сцены. */
+function edits(start: ProjectDoc, everyMs: number) {
+  let doc = start;
+  const undo: Change[][] = [];
+  const state = { made: 0, refused: 0, buildMs: [] as number[] };
+  const sequenceId = doc.sequenceOrder[0]!;
+  setInterval(() => {
+    if (!player.playing) return;
+    const s = doc.sequences[sequenceId]!;
+    const at = Math.round(player.position() / 8000) * 8000;
+    const here = Object.values(s.items).filter((i) => i.start <= at && i.start + i.duration > at && s.tracks[i.trackId]!.kind === 'video');
+    const i = here[Math.floor(random() * here.length)];
+    if (!i) return;
+    const t0 = performance.now();
+    const n = state.made + state.refused;
+    try {
+      let next = doc;
+      const run = (c: Parameters<typeof execute>[1], a: object) => { next = execute(doc, c, { sequenceId, ...a } as never, `e${n}`); };
+      // Каждую вторую правку отменяем: документ не разрастается, и отмена тоже под нагрузкой.
+      if (n % 2 && undo.length) next = apply(doc, undo.pop()!);
+      else if (n % 8 === 0) run(addEffect, { ids: [i.id], type: ['vignette', 'sharpen', 'glow', 'grain'][Math.floor(random() * 4)]! });
+      else if (n % 8 === 2) run(splitItems, { ids: [i.id], at: at + 240_000 });
+      else if (n % 8 === 4) run(moveItems, { ids: [i.id], delta: 8000, lanes: { video: 0, audio: 0 }, mode: 'overwrite' });
+      else run(setProperty, { ids: [i.id], path: ['opacity'], value: 0.5 + random() / 2, at });
+      if (n % 2 === 0) undo.push(invert(diff(doc, next)));
+      doc = next;
+      player.setScene(compileSequence(doc, doc.sequences[sequenceId]!));
+      state.made++;
+    } catch { state.refused++; }
+    if (state.buildMs.length < 20_000) state.buildMs.push(performance.now() - t0);
+  }, everyMs);
+  return state;
+}
+let edited: ReturnType<typeof edits> | null = null;
+
 const bench = {
+  /** Трекинг пера по пяти секундам 1080p: сколько кадров в секунду и сколько сцена потом стоит при игре. */
+  async track() {
+    const specs = await open();
+    let doc = makeProject('keyed');
+    const s = doc.sequences[doc.sequenceOrder[0]!]!;
+    const item = Object.values(s.items).find((i) => i.masks.length)!;
+    const mask = item.masks[0]!;
+    const shots = Array.from({ length: 150 }, (_, k) => ({ t: k * 8000, seconds: 1 + k / 30 }));
+    const t0 = performance.now();
+    const r = await runVision({ type: 'track', source: specs.hd!, shots, mode: 'perspective', outline: maskOutline(mask, 0, 16 / 9) }, {}, AbortSignal.timeout(120_000));
+    const seconds = (performance.now() - t0) / 1000;
+    const move = (m: readonly number[], x: number, y: number) => { const w = m[6]! * x + m[7]! * y + m[8]!; return [(m[0]! * x + m[1]! * y + m[2]!) / w, (m[3]! * x + m[4]! * y + m[5]!) / w]; };
+    const [a, b, c, d] = [0.25, 0.2, 0.75, 0.8];
+    const keys = r.planes.map((p) => ({ t: p.t, v: [...move(p.plane, a, b), ...move(p.plane, c, b), ...move(p.plane, c, d), ...move(p.plane, a, d)], interp: 'linear' as const }));
+    doc = execute(doc, setMaskTrack, { sequenceId: s.id, itemId: item.id, maskId: mask.id, track: { mode: 'perspective', box: [a, b, c, d], quad: { value: keys[0]!.v, keys } } }, 'track');
+    tracked = doc;
+    return { frames: r.planes.length, lostAt: r.lostAt, framesPerSecond: r.planes.length / seconds };
+  },
   async info() {
     await open();
     const { ctx } = player.mixer.clock;
@@ -138,9 +195,10 @@ const bench = {
   },
   /** То же, что редактор делает при первом щелчке. */
   async wake() { await open(); await player.mixer.wake(); await wait(1500); },
-  async playback(o: { kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer'; proxy: boolean; seconds: number }) {
+  async playback(o: { kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer' | 'keyed'; proxy: boolean; seconds: number; quality?: number }) {
     await open();
-    use(makeProject(o.kind));
+    player.setQuality(o.quality ?? 1);
+    use(o.kind === 'keyed' ? (tracked ?? makeProject('keyed')) : makeProject(o.kind));
     player.setUseProxy(o.proxy);
     return play(Math.min(o.seconds, BLOCK - 0.2));
   },
@@ -190,16 +248,19 @@ const bench = {
     return { timings: t, speed: o.seconds / seconds, tenMinutes: (once + ((seconds * 1000 - once) * 600) / o.seconds) / 60_000, capture: r.capture, frames: r.frames, openFrames: r.openFrames, size: r.file.size };
   },
   /** Долгая игра. Состояние забирает запускающий код, он же меряет память процессов. */
-  async longStart(o: { seconds: number }) {
+  async longStart(o: { seconds: number; editsMs?: number }) {
     await open();
-    use(makeProject('main', Math.ceil(o.seconds / BLOCK) + 1));
+    const doc = makeProject('main', Math.ceil(o.seconds / BLOCK) + 1);
+    use(doc);
+    // Как в редакторе по умолчанию: качество «Авто».
+    if (o.editsMs) { player.setQuality(0); edited = edits(doc, o.editsMs); }
     player.setUseProxy(true);
     await player.seek(0, false);
     await player.play(0);
     probe();
   },
   clockEvents: () => events,
-  longState: () => ({ at: player.position() / S, playing: player.playing, stats: player.lastStats, failure }),
+  longState: () => ({ at: player.position() / S, playing: player.playing, stats: player.lastStats, failure, edits: edited && { made: edited.made, refused: edited.refused, medianMs: pick(edited.buildMs, 0.5), p95Ms: pick(edited.buildMs, 0.95) } }),
   async leaks() { return player.flush(); },
 };
 Object.assign(globalThis, { bench });

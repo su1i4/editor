@@ -1,5 +1,6 @@
 'use client';
 
+import { checkExport, checkMontage, rangesOf, type Problem, type Range, type RangeKind } from '@editor/checks';
 import { compileSequence, encodableVideo, measureScene, type Measured, type Scene } from '@editor/engine';
 import {
   EXPORT_FORMAT_KEYS, EXPORT_FORMATS, EXPORT_PRESET_KEYS, EXPORT_PRESETS, estimateSize, exportSettingsSchema, formatTimecode, FRAME_RATE_KEYS, FRAME_RATES,
@@ -14,7 +15,7 @@ import { useDocument } from '@/entities/document';
 import { addPreset, cancelExport, createExport, exportKeys, exportUrl, removeExport, removePreset, useExports, usePresets } from '@/entities/export';
 import { useEditor, useEditorState, type EditorSession } from '@/features/editor';
 import {
-  cancelLocal, download, enqueue, fontChecks, forgetLocal, lutChecks, proxyChecks, quickChecks, rangesOf, useExportQueue, type Check, type ExportJob, type LocalExport, type Range, type RangeKind,
+  cancelLocal, download, enqueue, fontChecks, forgetLocal, lutChecks, proxyChecks, useExportQueue, type ExportJob, type LocalExport,
 } from '@/features/export';
 import { useErrorText } from '@/shared/api/use-error-text';
 import { formatAgo } from '@/shared/lib/dates.mjs';
@@ -83,7 +84,7 @@ function ExportForm({ project }: { project: Project }) {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [codecs, setCodecs] = useState<string[] | null>(null);
-  const [proxies, setProxies] = useState<Check[] | null>(null);
+  const [proxies, setProxies] = useState<Problem[] | null>(null);
 
   const change = (p: Partial<ExportSettings>) => { setSettings({ ...settings, ...p }); setPreset(''); };
   const f = EXPORT_FORMATS[settings.format];
@@ -110,7 +111,13 @@ function ExportForm({ project }: { project: Project }) {
     return () => { on = false; };
   }, [scene]);
 
-  const checks = [...quickChecks(scene, chosen, full, seq, (id) => s.assetOf(doc.mediaRefs[id]), s.specs(), nameOf), ...(f.kind === 'audio' ? [] : (proxies ?? []))];
+  const montage = useMemo(() => (f.kind === 'audio' ? [] : checkMontage({ doc, sequenceId: seq.id, ranges: chosen, missingLetters: (font, text) => s.book?.lacks(font, text) ?? [] })), [doc, seq, chosen, f.kind, s]);
+  const checks = [
+    ...checkExport({ doc, sequenceId: seq.id, ranges: chosen, settings: full, stateOf: (id) => s.fileState(id) }),
+    // Пустые места окно считает само одной строкой, субтитры без вшивания в файл не попадут.
+    ...montage.filter((p) => p.rule !== 'CH-01' && (settings.captions || p.rule !== 'CH-06')),
+    ...(f.kind === 'audio' ? [] : (proxies ?? [])),
+  ].sort((a, b) => Number(b.level === 'stop') - Number(a.level === 'stop'));
   const encodes = !f.video || !codecs || codecs.includes(f.video);
   const stopped = (runner: 'browser' | 'server') => checks.some((c) => c.level === 'stop' && (c.runner ?? runner) === runner);
   const ready = valid && chosen.length > 0 && name.trim() !== '' && !sending;
@@ -330,7 +337,7 @@ const Tick = ({ label, on, set }: { label: string; on: boolean; set: (v: boolean
   <label className="flex items-center gap-2"><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} className="size-4 accent-accent" />{label}</label>
 );
 
-function Checks({ checks, onSeek }: { checks: Check[]; onSeek: (at: number) => void }) {
+function Checks({ checks, onSeek }: { checks: Problem[]; onSeek: (at: number) => void }) {
   const t = useTranslations('export');
   const s = useEditor();
   if (!checks.length) return null;
@@ -371,7 +378,7 @@ function Measure({ scene, range, picture, sound }: { scene: Scene; range: Range;
     else lines.push([state.lufs < -24 || state.lufs > -9, t(state.lufs < -24 ? 'loudness.quiet' : state.lufs > -9 ? 'loudness.loud' : 'loudness.fine', { lufs: n(state.lufs) })]);
     if (state.peakDb > 0) lines.push([true, t('loudness.clip', { peak: n(state.peakDb) })]);
   }
-  if (picture) lines.push([state.hot > 0.05, state.hot > 0.05 ? t('hot', { percent: Math.round(state.hot * 100), time: formatTimecode(state.hotAt, s.sequence.fps) }) : t('notHot')]);
+  if (picture) lines.push([state.worst > 0.05, state.worst > 0.05 ? t('hot', { percent: Math.round(state.worst * 100), time: formatTimecode(state.worstAt, s.sequence.fps) }) : t('notHot')]);
   return <ul className="grid gap-1 text-sm">{lines.map(([bad, text]) => <li key={text} className={bad ? 'text-accent' : 'text-muted'}>{text}</li>)}</ul>;
 }
 

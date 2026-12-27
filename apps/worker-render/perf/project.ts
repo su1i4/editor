@@ -1,5 +1,5 @@
 import { createProjectDoc, defaultGraphic, defaultStyle, defaultText, loopAnim, presetAnim, type ProjectDoc } from '@editor/schema';
-import { addBus, addEffect, addGraphic, addMedia, addTrack, addTransition, execute, newEffect, placeClips, setProperty, setRoute, setSend, setStripEffects, setTime } from '@editor/timeline';
+import { addBus, addEffect, addGraphic, addMask, addMedia, addTrack, addTransition, execute, newEffect, placeClips, setProperty, setRoute, setSend, setStripEffects, setTime } from '@editor/timeline';
 
 const S = 240_000;
 export const BLOCK = 20;
@@ -9,9 +9,10 @@ type Cmd = Parameters<typeof execute>[1];
  * Ролик для замера собран теми же командами, что и в редакторе.
  * basic: один слой 1080p, минимум из раздела 27. main: 3 видеослоя, цвет, размытие, титр, переход и обработанный звук.
  * flow: замедление вдвое с дорисовкой кадров, стабилизации нет. mixer: main, но звук идёт через микшер с субмиксом, эхом и чисткой голоса.
+ * keyed: хромакей над фоном и перо, которое едет за предметом. Ключи маски ставит настоящий трекер, см. page.ts.
  * cold: каждые две секунды новый эффект и новый переход, которых ещё не было на экране.
  */
-export function makeProject(kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer', blocks = 1): ProjectDoc {
+export function makeProject(kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer' | 'keyed', blocks = 1): ProjectDoc {
   let doc = createProjectDoc({ sequenceName: 'Замер', preset: 'youtube1080', frameRate: '30' });
   const sequenceId = doc.sequenceOrder[0]!;
   let n = 0;
@@ -41,6 +42,17 @@ export function makeProject(kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer', 
   if (kind === 'flow') {
     run(placeClips, { at: 0, mode: 'overwrite', clips: [{ mediaRefId: 'hd', sourceIn: S, duration: BLOCK * S, speed: 0.5, trackId: track('V1'), audio: false }] });
     run(setTime, { ids: on('V1'), interpolation: 'flow' });
+    return doc;
+  }
+  if (kind === 'keyed') {
+    put('V1', 'cam2', 0, 1, BLOCK);
+    put('V2', 'cam1', 0, 1, BLOCK);
+    put('V3', 'hd', 0, 1, BLOCK);
+    put('A1', 'hd', 0, 1, BLOCK);
+    effect(on('V2'), 'chromaKey', {});
+    effect(on('V3'), 'basic', { exposure: 0.4 });
+    const corner = (x: number, y: number) => ({ x, y });
+    run(addMask, { itemId: on('V3')[0], effectId: null, kind: 'path', nodes: [corner(0.3, 0.3), corner(0.6, 0.25), corner(0.7, 0.6), corner(0.45, 0.75), corner(0.28, 0.55)] });
     return doc;
   }
   if (kind === 'cold') {

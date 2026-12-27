@@ -147,7 +147,7 @@ function Workspace({ project, readOnly }: { project: Project; readOnly: boolean 
               }}
             />
           )}
-          <Timeline />
+          <Timeline workspaceId={project.workspaceId} />
         </div>
       </div>
       <RecordBar project={project} />

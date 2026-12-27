@@ -22,6 +22,8 @@ export type PreviewStats = {
   openFrames: number;
   peakFrames: number;
   clockErrorMs: number;
+  /** Во сколько раз уменьшена картинка при игре: 1, 0.5, 0.25, 0.125. */
+  quality: number;
 };
 
 export type PreviewRequest =

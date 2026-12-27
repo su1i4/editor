@@ -16,10 +16,12 @@ export class ApiError extends Error {
 
 type Options<T extends z.ZodType> = { method?: string; body?: unknown; schema?: T; signal?: AbortSignal };
 
+const JSON_TYPE = 'application/json';
+
 const send = (path: string, o: Options<z.ZodType>) =>
   fetch(`/api/v1${path}`, {
     method: o.method ?? 'GET',
-    headers: o.body === undefined ? undefined : { 'content-type': o.body instanceof Blob ? 'application/octet-stream' : 'application/json' },
+    headers: o.body === undefined ? undefined : { 'content-type': o.body instanceof Blob && o.body.type !== JSON_TYPE ? 'application/octet-stream' : JSON_TYPE },
     body: o.body === undefined ? undefined : o.body instanceof Blob ? o.body : JSON.stringify(o.body),
     signal: o.signal,
   }).catch((e: unknown) => {

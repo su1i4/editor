@@ -9,7 +9,7 @@ import {
 } from '@editor/timeline';
 import type { z } from 'zod';
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { DocumentStore } from '@/entities/document';
+import type { BatchOp, DocumentStore } from '@/entities/document';
 import { isSound, transitionPrefs } from './prefs';
 import { Rides } from './rides';
 import { wakeOnGesture } from './wake';
@@ -17,7 +17,7 @@ import { wakeOnGesture } from './wake';
 export const TOOLS = ['select', 'forward', 'ripple', 'roll', 'rate', 'razor', 'slip', 'slide'] as const;
 export type Tool = (typeof TOOLS)[number];
 /** Что показано в левой верхней панели рядом с Program. */
-export const SIDES = ['source', 'props', 'titles', 'captions', 'effects', 'color', 'mixer', 'scopes'] as const;
+export const SIDES = ['source', 'props', 'titles', 'captions', 'effects', 'color', 'mixer', 'scopes', 'checks'] as const;
 export type Vision = { kind: 'mask' | 'points' | 'faces' | 'person' | 'camera'; itemId: string; maskId?: string; done: number; total: number; stop: () => void; live?: { t: Tick; plane?: readonly number[]; spots?: number[] } };
 export type Side = (typeof SIDES)[number];
 export type Panel = 'library' | 'source' | 'program' | 'timeline';
@@ -175,6 +175,12 @@ export class EditorSession {
     return [...this.state.selection].map((i) => items[i]).filter((i) => i !== undefined);
   }
   assetOf(ref: MediaRef | undefined): Asset | undefined { return ref && this.assets.get(ref.assetId); }
+  /** Откуда взять файл прямо сейчас: для проверок перед экспортом. */
+  fileState(refId: string): 'ready' | 'uploading' | 'missing' {
+    const asset = this.assetOf(this.doc.document.mediaRefs[refId]);
+    if (!this.specs()[refId]) return 'missing';
+    return !asset || asset.status === 'uploading' ? 'uploading' : 'ready';
+  }
   localFile(refId: string): File | undefined { return this.files[refId]; }
 
   // ---------- сообщения ----------
@@ -192,6 +198,17 @@ export class EditorSession {
   run<A extends z.ZodType>(command: Command<A>, args: Omit<z.input<A>, 'sequenceId'>): boolean {
     try {
       void this.doc.run(command, { sequenceId: this.state.sequenceId, ...args } as z.input<A>);
+      return true;
+    } catch (e) {
+      if (!(e instanceof CommandError)) console.error(e);
+      this.report(e);
+      return false;
+    }
+  }
+  /** Пачка команд одним шагом отмены: проходит целиком или не проходит вовсе. */
+  batch(list: readonly BatchOp[], label: string): boolean {
+    try {
+      void this.doc.runBatch(list, label);
       return true;
     } catch (e) {
       if (!(e instanceof CommandError)) console.error(e);

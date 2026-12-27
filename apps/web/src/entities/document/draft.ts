@@ -1,7 +1,9 @@
 import type { Change } from '@editor/timeline';
 
 /** Правка, которую можно записать на диск и повторить. */
-export type Op = { kind: 'command'; id: string; args: unknown; seed: string } | { kind: 'patch'; changes: Change[] };
+export type CommandOp = { kind: 'command'; id: string; args: unknown; seed: string };
+/** batch: пачка, которая проходит целиком или не проходит вовсе. */
+export type Op = CommandOp | { kind: 'batch'; ops: CommandOp[]; label: string } | { kind: 'patch'; changes: Change[] };
 /** sent: сколько первых правок ушло на сервер в записи saveId, на которую ещё не было ответа. */
 export type Draft = { projectId: string; ops: Op[]; saveId: string | null; sent: number };
 
