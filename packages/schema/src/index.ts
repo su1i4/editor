@@ -19,3 +19,4 @@ export * from './captions.js';
 export * from './looks.js';
 export * from './sound.js';
 export * from './log.js';
+export * from './plane.js';

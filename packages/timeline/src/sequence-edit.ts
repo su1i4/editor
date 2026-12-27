@@ -13,7 +13,7 @@ export function retime(i: Item, f: (t: Tick) => Tick): Item {
   const g = (t: Tick) => Math.round(f(t));
   return {
     ...i, motion: mapKeys(i.motion, g), opacity: mapKeys(i.opacity, g), effects: mapKeys(i.effects, g), masks: mapKeys(i.masks, g), time: mapKeys(i.time, g),
-    ...(i.audio ? { audio: mapKeys(i.audio, g) } : {}),
+    ...(i.audio ? { audio: mapKeys(i.audio, g) } : {}), ...(i.trackers ? { trackers: mapKeys(i.trackers, g) } : {}),
   };
 }
 

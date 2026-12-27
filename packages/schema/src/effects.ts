@@ -132,6 +132,8 @@ const defs = {
   afterimage: { group: 'motion', params: { delay: n(1, 24, 6, 1), opacity: pct(50), color: color('#ff2d55') }, history: (v) => [Math.round(v('delay'))] },
   // ключ
   chromaKey: { group: 'key', params: { color: color('#00b140'), tolerance: pct(30), softness: pct(15), shrink: n(0, 1, 0, 0.02, '%'), clean: pct(10), spill: pct(80), wrap: pct(0), matte: bool(false) } },
+  /** Человек без зелёного экрана (MK-10). matte: файл с силуэтом, from: с какой секунды исходника он начинается. */
+  removeBackground: { group: 'key', params: { matte: { type: 'image', value: '' }, from: n(0, 1e6, 0), shift: pct(0, 100, -100), softness: pct(0), clean: pct(40), show: bool(false) } },
   lumaKey: { group: 'key', params: { threshold: pct(20), softness: pct(10), invert: bool(false), matte: bool(false) } },
 } as const satisfies Record<string, EffectDef>;
 
@@ -146,6 +148,7 @@ export const MASK_PARAMS = {
   rectangle: { x: 0.5, y: 0.5, width: 0.5, height: 0.5, rotation: 0, radius: 0 },
   ellipse: { x: 0.5, y: 0.5, width: 0.5, height: 0.5, rotation: 0 },
   linear: { x: 0.5, y: 0.5, rotation: 0 },
+  path: {},
 } as const;
 export type MaskKind = keyof typeof MASK_PARAMS;
 export const MASK_KINDS = Object.keys(MASK_PARAMS) as MaskKind[];

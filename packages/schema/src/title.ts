@@ -79,8 +79,8 @@ export const SHAPE_KINDS = ['rectangle', 'ellipse', 'polygon', 'star', 'line', '
 export type ShapeKind = (typeof SHAPE_KINDS)[number];
 const point = z.object({ x: z.number(), y: z.number() });
 /** Точка контура. in и out: ручки, сдвиг от самой точки. */
-const node = point.extend({ in: point.optional(), out: point.optional() });
-export type PathNode = z.infer<typeof node>;
+export const pathNodeSchema = point.extend({ in: point.optional(), out: point.optional() });
+export type PathNode = z.infer<typeof pathNodeSchema>;
 export const shapeSchema = z.object({
   kind: z.enum(SHAPE_KINDS),
   width: size, height: size,
@@ -89,7 +89,7 @@ export const shapeSchema = z.object({
   /** Глубина звезды: доля внутреннего радиуса. */
   inner: share.optional(),
   /** Контур пера. Точки от середины фигуры. */
-  nodes: z.array(node).max(500).optional(),
+  nodes: z.array(pathNodeSchema).max(500).optional(),
   closed: z.boolean().optional(),
   /** null: без заливки. */
   fill: paintSchema.nullable(),

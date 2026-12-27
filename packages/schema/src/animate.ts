@@ -45,6 +45,10 @@ export function bezier(out: Handle, into: Handle, x: number): number {
 const COLOR = /^#[0-9a-f]{6}$/i;
 const channels = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 
+/** Точка контура: у неё бывают ручки. */
+type Bent = Handle & { in?: Handle; out?: Handle };
+const SIDES = ['in', 'out'] as const;
+
 /** Раскладывает значение на числа: так одна и та же интерполяция годится для числа, цвета, точки и контура. */
 function numbers(v: unknown): number[] | null {
   if (typeof v === 'number') return [v];
@@ -53,14 +57,16 @@ function numbers(v: unknown): number[] | null {
     const all = v.map(numbers);
     return all.some((x) => !x) ? null : (all as number[][]).flat();
   }
-  if (v && typeof v === 'object' && 'x' in v && 'y' in v && typeof v.x === 'number' && typeof v.y === 'number') return [v.x, v.y];
+  if (v && typeof v === 'object' && 'x' in v && 'y' in v && typeof v.x === 'number' && typeof v.y === 'number') return [v.x, v.y, ...SIDES.flatMap((k) => { const h = (v as Bent)[k]; return h ? [h.x, h.y] : []; })];
   return null;
 }
 function build(like: unknown, n: number[], at = { i: 0 }): unknown {
   if (typeof like === 'number') return n[at.i++]!;
   if (typeof like === 'string') return `#${[0, 1, 2].map(() => Math.round(Math.min(255, Math.max(0, n[at.i++]!))).toString(16).padStart(2, '0')).join('')}`;
   if (Array.isArray(like)) return like.map((x) => build(x, n, at));
-  return { ...(like as object), x: n[at.i++]!, y: n[at.i++]! };
+  const out: Bent = { ...(like as Handle), x: n[at.i++]!, y: n[at.i++]! };
+  for (const k of SIDES) if (out[k]) out[k] = { x: n[at.i++]!, y: n[at.i++]! };
+  return out;
 }
 
 export function valueAt<T>(a: Animatable<T>, t: Tick): T {

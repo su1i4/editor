@@ -369,7 +369,19 @@
       "chooseSound": "Select a clip on an audio track",
       "frameFailed": "Could not read the frame. Put the playhead on a picture.",
       "greyPicked": "That is grey and has no hue. Pick something more colorful.",
-      "pointExists": "There are already points here, or too many of them"
+      "pointExists": "There are already points here, or too many of them",
+      "penMask": "Place points on the frame. Drag to bend. The first point or Enter closes the outline, Esc cancels.",
+      "penShort": "A mask needs at least three points",
+      "vision": {
+        "lost": "The object was lost on this frame. Correct the mask or points and track on.",
+        "apart": "The clips do not overlap in time",
+        "attached": "Attached",
+        "manyFaces": "A clip can hold 32 masks. Mark fewer faces.",
+        "NO_DETAIL": "Nothing to hold on to here: the area is flat. Pick one with detail.",
+        "NO_MEDIA": "The clip's file cannot be opened",
+        "NO_MODEL": "The recognition model did not load. Check the connection and try again.",
+        "FAILED": "The computation failed. Try again."
+      }
     },
     "mismatch": {
       "title": "Different lengths",
@@ -574,7 +586,14 @@
       "applyGrade": "Apply grade",
       "addStill": "Add still",
       "renameStill": "Rename still",
-      "removeStill": "Delete still"
+      "removeStill": "Delete still",
+      "moveMask": "Mask order",
+      "setMaskTrack": "Mask tracking",
+      "correctMask": "Mask correction",
+      "putTracker": "Tracking points",
+      "removeTracker": "Remove points",
+      "pinCorners": "Corner pin",
+      "setMatte": "Shape from track"
     },
     "close": "Close",
     "adjustment": "Adjustment layer",
@@ -724,7 +743,8 @@
       "unreadable": "The browser cannot read “{name}”",
       "lutLost": "A LUT was deleted, the color will be without it",
       "fontMissing": "A title font did not download. Check your connection and open this window again",
-      "fontLost": "A custom font was deleted, a fallback is used instead"
+      "fontLost": "A custom font was deleted, a fallback is used instead",
+      "personMissing": "The background is not removed: the person has not been found yet"
     },
     "moreChecks": "And {count} more",
     "measure": "Check loudness and highlights",
@@ -842,7 +862,8 @@
     "addMask": {
       "rectangle": "Mask: rectangle",
       "ellipse": "Mask: ellipse",
-      "linear": "Mask: line"
+      "linear": "Mask: line",
+      "path": "Mask: pen"
     },
     "masks": {
       "rectangle": "Rectangle",
@@ -867,7 +888,8 @@
       "width": "Width",
       "height": "Height",
       "rotation": "Rotation",
-      "radius": "Corner radius"
+      "radius": "Corner radius",
+      "path": "Outline"
     },
     "noLut": "No LUT",
     "uploadLut": "Upload .cube",
@@ -1069,7 +1091,8 @@
       "log": "Log to Rec.709",
       "wheels": "Color wheels",
       "hslCurves": "HSL curves",
-      "secondary": "Secondary correction"
+      "secondary": "Secondary correction",
+      "removeBackground": "Remove background"
     },
     "params": {
       "temperature": "Temperature",
@@ -1096,7 +1119,7 @@
       "middle": "Middle",
       "light": "Light",
       "color": "Color",
-      "from": "From",
+      "from": "Matte start",
       "to": "To",
       "tolerance": "Tolerance",
       "radius": "Radius",
@@ -1141,7 +1164,7 @@
       "clean": "Clean matte",
       "spill": "Spill removal",
       "wrap": "Light wrap",
-      "matte": "Show matte",
+      "matte": "Matte",
       "invert": "Invert",
       "side": "Direction",
       "turn": "Turn",
@@ -1202,7 +1225,9 @@
       "lumaLow": "Luma from",
       "lumaHigh": "Luma to",
       "lumaSoft": "Luma softness",
-      "hueShift": "Hue shift"
+      "hueShift": "Hue shift",
+      "shift": "Edge shift",
+      "show": "Show matte"
     },
     "blends": {
       "normal": "Normal",
@@ -1414,7 +1439,68 @@
     "screen": "Display",
     "gamutWarn": "Mark clipping and out-of-gamut color",
     "p3": "Display P3 screen",
-    "p3None": "This screen only shows sRGB."
+    "p3None": "This screen only shows sRGB.",
+    "maskNodes": "Points: {n}",
+    "maskUp": "Move up",
+    "track": "Track",
+    "trackMode": "What to follow",
+    "trackModes": {
+      "position": "Position",
+      "similarity": "Position, scale and rotation",
+      "perspective": "With perspective"
+    },
+    "trackWays": {
+      "back": "Track back to the start",
+      "stepBack": "One frame back",
+      "step": "One frame forward",
+      "forward": "Track forward to the end"
+    },
+    "trackClear": "Clear",
+    "retrack": "The mask was corrected from this frame.",
+    "retrackGo": "Track on from here",
+    "tracking": "Tracking and faces",
+    "trackPoints": "Points: {n}",
+    "trackHint": {
+      "1": "Click a distinct detail: a corner, a spot, an eye. A title or picture will follow it.",
+      "2": "Place two points on one object to add scale and rotation.",
+      "4": "Place four points on the corners of a surface: the picture will be pinned to it."
+    },
+    "trackerName": "Points {n} ({points})",
+    "trackShow": "Show on the frame",
+    "trackRemove": "Remove points",
+    "trackShape": "Shape",
+    "attach": "Attach to the points…",
+    "attachNone": "Put a title or picture on another track",
+    "faces": "Find faces",
+    "facesNone": "No faces found",
+    "facesFound": "Faces found: {n}. Mark some, or blur them all.",
+    "face": "Face {n}",
+    "faceEffect": "How to cover",
+    "faceAll": "Blur all",
+    "faceMarked": "Blur marked",
+    "faceRest": "All except marked",
+    "faceCheck": "Watch the whole video before publishing: a face in profile or in the dark may have been missed.",
+    "personHint": "The person is found on every frame, and the matte is saved in the project.",
+    "personGo": "Find the person",
+    "personAgain": "Recompute the matte",
+    "personShort": "The clip is now longer than the matte. Recompute it, or the edges will be cut wrong.",
+    "personCpu": "Computed on the CPU, so the matte is coarser. A graphics card gives finer edges.",
+    "matteTrack": "Shape from track",
+    "matteHint": "The clip shows only where the other track has a picture. That track itself is not shown.",
+    "matteNone": "None",
+    "matteBy": "By",
+    "mattes": {
+      "alpha": "By transparency",
+      "luma": "By brightness"
+    },
+    "vision": {
+      "mask": "Mask tracking",
+      "points": "Point tracking",
+      "faces": "Finding faces",
+      "person": "Finding the person",
+      "frames": "{done} of {total}",
+      "stop": "Stop"
+    }
   },
   "titles": {
     "text": "Text",

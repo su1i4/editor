@@ -114,5 +114,5 @@ export function packParams(def: Pick<EffectDef, 'params'>, read: (name: string) 
 }
 
 /** Проход: имя шейдера и чем его кормить. aux: таблица, кривая или прошлый кадр. */
-export type Pass = { code: string; aux?: 'curve' | 'hsl' | 'lut' | { back: number }; x?: number };
+export type Pass = { code: string; aux?: 'curve' | 'hsl' | 'lut' | 'matte' | { back: number }; x?: number };
 export type EffectShaders = Record<EffectType, Pass[]>;

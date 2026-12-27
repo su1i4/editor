@@ -110,5 +110,5 @@ function freezeKeys(i: Item, t: number): Item {
     if ('value' in node) return (node as { keys?: unknown[] }).keys?.length ? { value: valueAt(node as never, t) } : node;
     return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, walk(v)]));
   };
-  return { ...i, motion: walk(i.motion), opacity: walk(i.opacity), effects: walk(i.effects), masks: walk(i.masks) } as Item;
+  return { ...i, motion: walk(i.motion), opacity: walk(i.opacity), effects: walk(i.effects), masks: walk(i.masks), ...(i.trackers ? { trackers: walk(i.trackers) } : {}) } as Item;
 }

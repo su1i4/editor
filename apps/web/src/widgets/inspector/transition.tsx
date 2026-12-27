@@ -18,7 +18,7 @@ export function TransitionPanel({ transition: c, readOnly }: { transition: Trans
   const align = alignOf(c, sequence);
   const seconds = (v: number) => ({ ...id, duration: Math.round(v * 240_000) });
   const row = 'grid grid-cols-[8.500rem_minmax(0,1fr)] items-center gap-x-2 text-sm';
-  const images = Object.values(doc.mediaRefs).filter((r) => r.kind === 'image');
+  const images = Object.values(doc.mediaRefs).filter((r) => r.kind === 'image' && !r.matteOf);
   return (
     <div className="grid content-start gap-2 overflow-y-auto p-3">
       <label className={row}><span className="text-muted">{t('transition')}</span>

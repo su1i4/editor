@@ -101,7 +101,7 @@ export function markersToChapters(s: Sequence, intro: string): string {
   return chapters.map(([t, n]) => `${long ? `${Math.floor(t / 3600)}:${p(Math.floor(t / 60) % 60)}` : Math.floor(t / 60)}:${p(t % 60)} ${n}`).join('\n');
 }
 
-/** Время всех ключей клипа от его начала: движение, эффекты, маски, громкость. */
+/** Время всех ключей клипа от его начала: движение, эффекты, маски, громкость. Ключи трекинга стоят почти на каждом кадре, по ним не ходят. */
 export function keyTimes(i: Item): Tick[] {
   const out: Tick[] = [];
   const walk = (node: unknown): void => {
@@ -113,6 +113,6 @@ export function keyTimes(i: Item): Tick[] {
     }
     for (const v of Object.values(node)) walk(v);
   };
-  walk([i.time, i.motion, i.opacity, i.effects, i.masks, i.audio]);
+  walk([i.time, i.motion, i.opacity, i.effects, i.masks.map(({ track: _found, ...m }) => m), i.audio]);
   return out;
 }

@@ -1,4 +1,4 @@
-import { BLEND_MODES, effectDef, EFFECT_TYPES, effectSchema, isSoundEffect, itemSchema, MASK_KINDS, MASK_PARAMS, MAX_GAIN, SOUND_EFFECT_TYPES, type Animatable, type Effect, type Item, type Key, type Mask, type ParamDef } from '@editor/schema';
+import { BLEND_MODES, effectDef, EFFECT_TYPES, effectSchema, isSoundEffect, itemSchema, MASK_KINDS, MASK_PARAMS, maskSchema, MAX_GAIN, pathNodeSchema, SOUND_EFFECT_TYPES, type Animatable, type Effect, type Item, type Key, type Mask, type ParamDef, type PathNode, trackerSchema } from '@editor/schema';
 import { z } from 'zod';
 import { defineCommand, refuse } from './command.js';
 import { defaultMotion } from './items.js';
@@ -46,6 +46,14 @@ const LIMITS: Record<string, [number, number]> = {
 };
 const MASK_LIMITS: Record<string, [number, number]> = { opacity: [0, 1], feather: [0, 1], expansion: [-1, 1], x: [-5, 5], y: [-5, 5], width: [0, 10], height: [0, 10], rotation: [-3600, 3600], radius: [0, 1] };
 
+/** Контур маски: точки в долях клипа. */
+function outline(v: unknown): PathNode[] {
+  const p = z.array(pathNodeSchema).min(3).max(200).safeParse(v);
+  if (!p.success) return refuse('NOTHING');
+  const near = (q: { x: number; y: number }) => ({ x: clamp(q.x, -5, 5), y: clamp(q.y, -5, 5) });
+  return p.data.map((q) => ({ ...near(q), ...(q.in ? { in: near(q.in) } : {}), ...(q.out ? { out: near(q.out) } : {}) }));
+}
+
 type Slot = { get: (i: Item) => Animatable | undefined; set: (i: Item, a: Animatable) => Item; fit: (v: unknown) => unknown };
 
 /** Находит анимируемое значение по пути и правила для него. */
@@ -82,7 +90,7 @@ function slotOf(p: readonly string[]): Slot | null {
       return {
         get: (i) => { const m = find(i); return m && (inParams ? m.params[name] : m[name as 'opacity']); },
         set: (i, v) => put(i, (m) => (inParams ? { ...m, params: { ...m.params, [name]: v } } : { ...m, [name]: v })),
-        fit: number(MASK_LIMITS[name]),
+        fit: name === 'path' ? outline : number(MASK_LIMITS[name]),
       };
     }
   }
@@ -300,10 +308,13 @@ export const pasteAttributes = defineCommand({
 
 // ---------- маски ----------
 
-/** effectId null: маска на весь клип (MK-03). */
+/** Контур, с которого начинают, если пером ничего не нарисовали. */
+const DIAMOND: PathNode[] = [{ x: 0.5, y: 0.2 }, { x: 0.8, y: 0.5 }, { x: 0.5, y: 0.8 }, { x: 0.2, y: 0.5 }];
+
+/** effectId null: маска на весь клип (MK-03). nodes: контур пера (MK-02). */
 export const addMask = defineCommand({
   id: 'timeline.addMask',
-  args: z.object({ ...seq, itemId: id, effectId: id.nullable(), kind: z.enum(MASK_KINDS as [string, ...string[]]) }),
+  args: z.object({ ...seq, itemId: id, effectId: id.nullable(), kind: z.enum(MASK_KINDS as [string, ...string[]]), nodes: z.array(pathNodeSchema).optional() }),
   run(doc, a, ctx) {
     const { e, i } = one(doc, a, ctx);
     if (a.effectId && !i.effects.some((x) => x.id === a.effectId)) refuse('NOT_FOUND');
@@ -311,7 +322,7 @@ export const addMask = defineCommand({
     const kind = a.kind as keyof typeof MASK_PARAMS;
     const mask: Mask = {
       id: e.newId(), kind, mode: 'add', inverted: false, opacity: { value: 1 }, feather: { value: kind === 'linear' ? 0.3 : 0.05 }, expansion: { value: 0 },
-      params: Object.fromEntries(Object.entries(MASK_PARAMS[kind]).map(([k, v]) => [k, { value: v }])),
+      params: kind === 'path' ? { path: { value: outline(a.nodes ?? DIAMOND) } } : Object.fromEntries(Object.entries(MASK_PARAMS[kind]).map(([k, v]) => [k, { value: v }])),
     };
     e.put({ ...i, masks: [...i.masks, mask], effects: i.effects.map((x) => (x.id === a.effectId ? { ...x, maskIds: [...x.maskIds, mask.id] } : x)) });
     return e.finish();
@@ -334,6 +345,106 @@ export const updateMask = defineCommand({
     const { e, i } = one(doc, a, ctx);
     if (!i.masks.some((m) => m.id === a.maskId)) refuse('NOT_FOUND');
     e.put({ ...i, masks: i.masks.map((m) => (m.id === a.maskId ? { ...m, inverted: a.inverted ?? m.inverted, mode: a.mode ?? m.mode } : m)) });
+    return e.finish();
+  },
+});
+
+/** Порядок важен: вычитание и пересечение действуют на всё, что выше по списку (MK-04). */
+export const moveMask = defineCommand({
+  id: 'timeline.moveMask',
+  args: z.object({ ...seq, itemId: id, maskId: id, before: id.nullable() }),
+  run(doc, a, ctx) {
+    const { e, i } = one(doc, a, ctx);
+    const m = i.masks.find((x) => x.id === a.maskId) ?? refuse('NOT_FOUND');
+    if (a.before === m.id) return doc;
+    const rest = i.masks.filter((x) => x !== m);
+    const at = a.before === null ? rest.length : rest.findIndex((x) => x.id === a.before);
+    if (at < 0) refuse('NOT_FOUND');
+    e.put({ ...i, masks: [...rest.slice(0, at), m, ...rest.slice(at)] });
+    return e.finish();
+  },
+});
+/** Итог трекинга (MK-05) или null: маска снова стоит на месте. */
+export const setMaskTrack = defineCommand({
+  id: 'timeline.setMaskTrack',
+  args: z.object({ ...seq, itemId: id, maskId: id, track: maskSchema.shape.track.unwrap().nullable() }),
+  run(doc, a, ctx) {
+    const { e, i } = one(doc, a, ctx);
+    if (!i.masks.some((m) => m.id === a.maskId)) refuse('NOT_FOUND');
+    e.put({ ...i, masks: i.masks.map((m) => { if (m.id !== a.maskId) return m; const { track: _old, ...rest } = m; return a.track ? { ...rest, track: a.track } : rest; }) });
+    return e.finish();
+  },
+});
+/** Правка маски, которая уже едет за объектом: до этого кадра всё остаётся как было. */
+export const correctMask = defineCommand({
+  id: 'timeline.correctMask',
+  args: z.object({ ...seq, itemId: id, maskId: id, values: z.record(z.string(), z.unknown()), at: tick }),
+  run(doc, a, ctx) {
+    const { e, i } = one(doc, a, ctx);
+    const t = e.snap(clamp(a.at - i.start, 0, i.duration - e.step));
+    let next = i;
+    for (const [name, value] of Object.entries(a.values)) {
+      const slot = slotOf(['masks', a.maskId, 'params', name]) ?? refuse('NOT_FOUND');
+      const now = slot.get(next) ?? refuse('NOT_FOUND');
+      const v = slot.fit(value);
+      const old: Key[] = now.keys?.length ? now.keys : t > 0 ? [{ t: 0, v: now.value, interp: 'hold' }] : [];
+      next = slot.set(next, old.length ? { value: v, keys: sorted([...old.filter((k) => k.t < t), { t, v, interp: 'hold' }]) } : { value: v });
+    }
+    e.put(next);
+    return e.finish();
+  },
+});
+
+// ---------- точки и форма с другой дорожки ----------
+
+export const putTracker = defineCommand({
+  id: 'timeline.putTracker',
+  args: z.object({ ...seq, itemId: id, tracker: trackerSchema }),
+  run(doc, a, ctx) {
+    const { e, i } = one(doc, a, ctx);
+    const list = i.trackers ?? [];
+    const known = list.some((x) => x.id === a.tracker.id);
+    if (!known && list.length >= 16) refuse('BLOCKED', i.id);
+    e.put({ ...i, trackers: known ? list.map((x) => (x.id === a.tracker.id ? a.tracker : x)) : [...list, a.tracker] });
+    return e.finish();
+  },
+});
+export const removeTracker = defineCommand({
+  id: 'timeline.removeTracker',
+  args: z.object({ ...seq, itemId: id, trackerId: id }),
+  run(doc, a, ctx) {
+    const { e, i } = one(doc, a, ctx);
+    const { trackers = [], ...rest } = i;
+    const left = trackers.filter((x) => x.id !== a.trackerId);
+    if (left.length === trackers.length) refuse('NOT_FOUND');
+    e.put({ ...rest, ...(left.length ? { trackers: left } : {}) });
+    return e.finish();
+  },
+});
+/** Картинка натянута на четыре найденные точки: сначала на весь кадр, потом углами по местам. */
+export const pinCorners = defineCommand({
+  id: 'timeline.pinCorners',
+  args: z.object({ ...seq, itemId: id, corners: z.record(z.enum(['topLeft', 'topRight', 'bottomRight', 'bottomLeft']), z.array(key).min(1).max(20_000)) }),
+  run(doc, a, ctx) {
+    const { e, i } = one(doc, a, ctx);
+    const old = i.effects.find((x) => x.type === 'cornerPin');
+    if (!old && i.effects.length >= MAX_EFFECTS) refuse('BLOCKED', i.id);
+    const pin = old ?? newEffect('cornerPin', e.newId(), 0);
+    const params = Object.fromEntries(Object.entries(a.corners).map(([k, keys]) => { const all = keys.map((q) => ({ ...q, v: point(q.v) })) as Key[]; return [k, all.length > 1 ? { value: all[0]!.v, keys: sorted(all) } : { value: all[0]!.v }]; }));
+    const next = { ...pin, enabled: true, params: { ...pin.params, ...params } };
+    e.put({ ...i, motion: { ...defaultMotion(), fit: 'stretch' }, effects: old ? i.effects.map((x) => (x === old ? next : x)) : [...i.effects, next] });
+    return e.finish();
+  },
+});
+/** CL-09. */
+export const setMatte = defineCommand({
+  id: 'timeline.setMatte',
+  args: z.object({ ...seq, itemId: id, matte: itemSchema.shape.matte.unwrap().nullable() }),
+  run(doc, a, ctx) {
+    const { e, i } = one(doc, a, ctx);
+    if (a.matte && (a.matte.trackId === i.trackId || e.track(a.matte.trackId).kind !== 'video')) refuse('NOT_FOUND');
+    const { matte: _old, ...rest } = i;
+    e.put(a.matte ? { ...rest, matte: a.matte } : rest);
     return e.finish();
   },
 });

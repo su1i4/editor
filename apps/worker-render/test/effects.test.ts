@@ -23,6 +23,7 @@ test('каждый эффект рисуется, меняет картинку 
   const past = Object.fromEntries([8000, 16000, 24000, 32000, 40000, 48000, 56000, 64000].map((d, i) => [80_000 - d, picture(W, H, (x, y) => { const b = Buffer.from(old.data, 'base64'); const o = (y * W + Math.min(W - 1, x + (i + 1) * 12)) * 4; return [b[o]!, b[o + 1]!, b[o + 2]!]; })]));
   const plain = await draw([{ look: {}, picture: pic }]);
   assert.ok(mean(plain, Buffer.from(pic.data, 'base64')) < 0.6, 'без эффектов картинка та же');
+  const person = picture(W, H, (x, y) => { const v = Math.hypot(x - W / 2, y - H / 2) < 90 ? 255 : 0; return [v, v, v]; });
   // У этих начальные значения ничего не меняют.
   const neutral = new Set<EffectType>(['basic', 'curves', 'lut', 'cornerPin']);
   const outside = new Set<EffectType>(['shadow', 'stroke', 'reflection', 'round']);
@@ -35,7 +36,7 @@ test('каждый эффект рисуется, меняет картинку 
   for (const type of EFFECT_TYPES) {
     const motion = outside.has(type) ? { scaleX: { value: 0.6 }, scaleY: { value: 0.6 }, y: { value: 0.4 } } : {};
     const base = outside.has(type) ? await draw([{ look: { motion }, picture: pic }]) : plain;
-    const layer = { look: { motion, effects: [effect(type, params[type] as never)] }, picture: pic, past: EFFECTS[type].history ? past : {} };
+    const layer = { look: { motion, effects: [effect(type, params[type] as never)] }, picture: pic, past: EFFECTS[type].history ? past : {}, ...(type === 'removeBackground' ? { silhouette: person } : {}) };
     const a = await draw([layer]);
     const diff = mean(a, base);
     if (neutral.has(type)) ok(diff < 0.6, `${type}: ${diff}`);
@@ -57,7 +58,7 @@ test('каждый эффект рисуется, меняет картинку 
 test('эффект выглядит одинаково в разном разрешении', { timeout: 120_000 }, async () => {
   const pic = scenePicture(960, 540);
   // Зерно, тонкие линии и случайный рисунок по точкам от размера зависят по своей природе.
-  const skip = new Set<EffectType>(['lut', 'sharpen', 'zoomBlur', 'rays', 'lens', 'halftone', 'crt', 'edges', 'emboss', 'sketch', 'dust', 'vhs', 'glitch', 'mosaic', 'grain', 'motionBlur', 'echo', 'trail', 'afterimage']);
+  const skip = new Set<EffectType>(['lut', 'removeBackground', 'sharpen', 'zoomBlur', 'rays', 'lens', 'halftone', 'crt', 'edges', 'emboss', 'sketch', 'dust', 'vhs', 'glitch', 'mosaic', 'grain', 'motionBlur', 'echo', 'trail', 'afterimage']);
   const small = new Map<EffectType, Buffer>();
   const problems: string[] = [];
   for (const type of EFFECT_TYPES) if (!skip.has(type)) small.set(type, await draw([{ look: { effects: [effect(type)] }, picture: pic }]));

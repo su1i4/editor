@@ -271,6 +271,20 @@ export const SHADERS: Record<EffectType, Pass[]> = {
       o += (lum(c.rgb) - lum(o)) * 0.5 * sp;
       return vec4f(lin3(max(o, vec3f(0.0))) * c.a * a, c.a * a);` },
   ],
+  removeBackground: [{ aux: 'matte', code: `
+    let c = T(uv); let far = abs(p_shift()) * 0.02; let soft = p_softness() * 0.03;
+    var m = enc3(A(uv).rgb).g;
+    if (far > 0.0) { for (var i = 0; i < 16; i++) { let q = enc3(A(uv + off(dir(f32(i) * PI / 8.0) * far * select(0.5, 1.0, i % 2 == 0))).rgb).g; m = select(min(m, q), max(m, q), p_shift() > 0.0); } }
+    if (soft > 0.0) { var s = m; var w = 1.0; for (var i = 0; i < 24; i++) { let r = sqrt((f32(i) + 0.5) / 24.0); let k = 1.0 - r * 0.7; s += k * enc3(A(uv + off(dir(f32(i) * 2.399963) * soft * r)).rgb).g; w += k; } m = s / w; }
+    if (p_show() > 0.5) { return vec4f(lin3(vec3f(m)), 1.0); }
+    // Полупрозрачный край держит цвет старого фона: берём цвет у ближайших точек, где человек уже плотный.
+    var rgb = c.rgb;
+    if (p_clean() > 0.0 && m > 0.003 && m < 0.98) {
+      var near = c.rgb * 0.0001; var w = 0.0001;
+      for (var i = 0; i < 40; i++) { let r = sqrt((f32(i) + 0.5) / 40.0); let at = uv + off(dir(f32(i) * 2.399963) * r * 0.05); let k = pow(enc3(A(at).rgb).g, 6.0) * (1.1 - r); near += T(at).rgb * k; w += k; }
+      rgb = mix(c.rgb, near / w, p_clean() * clamp((1.0 - m) * 3.0, 0.0, 1.0) * clamp(w, 0.0, 1.0));
+    }
+    return vec4f(rgb, c.a) * m;` }],
   lumaKey: one(`let c = T(uv); let k = lum(enc3(c.rgb / max(c.a, 0.00001))); var a = smoothstep(p_threshold() - p_softness() * 0.5, p_threshold() + p_softness() * 0.5 + 0.001, k); a = mix(a, 1.0 - a, p_invert()); if (p_matte() > 0.5) { return vec4f(lin3(vec3f(a)), 1.0); } return c * a;`),
 };
 const matrices = LOG_PROFILES.map((p) => { const m = gamutMatrix(LOG_GAMUT[p], 'rec709'); return `mat3x3f(${[0, 3, 6, 1, 4, 7, 2, 5, 8].map((i) => m[i]!.toFixed(9)).join(', ')})`; }).join(',\n  ');

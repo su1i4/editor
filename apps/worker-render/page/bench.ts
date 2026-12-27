@@ -1,4 +1,4 @@
-import { AudioMixer, FontBook, Renderer, type AudioClip, type Scene, type Art, type Crossing, type Layer, type Look } from '@editor/engine/render';
+import { AudioMixer, FontBook, matteId, Renderer, type AudioClip, type Scene, type Art, type Crossing, type Layer, type Look } from '@editor/engine/render';
 import type { Lut } from '@editor/schema';
 import { VideoSample } from 'mediabunny';
 
@@ -26,14 +26,14 @@ const bench = {
   lut(id: string, lut: Omit<Lut, 'data'> & { data: number[] }) {
     renderer.setLut(id, { ...lut, data: Float32Array.from(lut.data) });
   },
-  async draw(o: { width: number; height: number; tick: number; cross?: Omit<Crossing, 'id' | 'both'>; map?: Picture; layers: { art?: Art; duration?: number; look: Look; role?: 'in' | 'out'; picture?: Picture; next?: { picture: Picture; weight: number }; fix?: number[]; past?: Record<number, Picture> }[] }) {
+  async draw(o: { width: number; height: number; tick: number; cross?: Omit<Crossing, 'id' | 'both'>; map?: Picture; layers: { art?: Art; duration?: number; look: Look; role?: 'in' | 'out'; picture?: Picture; next?: { picture: Picture; weight: number }; fix?: number[]; silhouette?: Picture; veiled?: boolean; past?: Record<number, Picture> }[] }) {
     const samples = new Map<string, VideoSample>();
     const make = (p: Picture) => {
       if (!pictures.has(p.data)) pictures.set(p.data, bytes(p.data));
       return new VideoSample(pictures.get(p.data)!, { format: 'RGBA', codedWidth: p.width, codedHeight: p.height, timestamp: 0, duration: 1 });
     };
     const layers = o.layers.map((l, i): Layer => ({
-      id: `l${i}`, name: '', start: 0, duration: l.duration ?? 1e9, sourceIn: 0, lane: i, x: 0.5, y: 0.5, scale: 1, opacity: 1, volume: 0, color: { exposure: 0, contrast: 1, saturation: 1, temperature: 0 }, look: l.look, ...(l.art ? { art: l.art } : {}),
+      id: `l${i}`, name: '', start: 0, duration: l.duration ?? 1e9, sourceIn: 0, lane: i, x: 0.5, y: 0.5, scale: 1, opacity: 1, volume: 0, color: { exposure: 0, contrast: 1, saturation: 1, temperature: 0 }, look: l.look, ...(l.art ? { art: l.art } : {}), ...(l.veiled ? { veiled: true } : {}),
       ...(o.cross && l.role ? { cross: { [l.role]: { ...o.cross, id: 'x', both: true, ...(o.map ? { map: 'map' } : {}) } } } : {}),
     }));
     renderer.setColors(Object.fromEntries(o.layers.map((l, i) => [`l${i}`, { color: l.fix }])));
@@ -41,6 +41,7 @@ const bench = {
     const mixes = new Map(o.layers.flatMap((l, i) => (l.next ? [[`l${i}`, { sample: make(l.next.picture), weight: l.next.weight }] as const] : [])));
     o.layers.forEach((l, i) => {
       if (l.picture) samples.set(`l${i}`, make(l.picture));
+      if (l.silhouette) samples.set(matteId(`l${i}`), make(l.silhouette));
       for (const [t, p] of Object.entries(l.past ?? {})) { const s = make(p); renderer.keep(layers[i]!, Number(t), s); s.close(); }
     });
     renderer.renderFrame({ width: o.width, height: o.height, fps: { num: 30, den: 1 } }, layers, samples, o.tick, 'fit', mixes);

@@ -1,12 +1,13 @@
 'use client';
 
 import { defaultGraphic, defaultShape, solid, type PathNode } from '@editor/schema';
+import { addMask } from '@editor/timeline';
 import { useEffect, useRef, useState } from 'react';
-import { useEditor, useEditorState, useSequence } from '@/features/editor';
+import { placeOf, toClip, useEditor, useEditorState, useSequence } from '@/features/editor';
 
 type P = { x: number; y: number };
 
-/** Перо (TX-04): щелчок ставит угол, протягивание изгибает. Щелчок по первой точке замыкает, Enter заканчивает. */
+/** Перо (TX-04, а для маски MK-02): щелчок ставит угол, протягивание изгибает. Щелчок по первой точке замыкает, Enter заканчивает. */
 export function Pen({ readOnly }: { readOnly: boolean }) {
   const on = useEditorState((x) => x.pen);
   return on && !readOnly ? <Sheet /> : null;
@@ -25,10 +26,21 @@ function Sheet() {
   const point = (e: React.PointerEvent): P => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.current!.getScreenCTM()!.inverse()); return { x: p.x, y: p.y }; };
 
   const finish = (closed: boolean) => {
+    const target = s.state.pen;
     s.ui.setState({ pen: false });
     // Двойной щелчок успевает поставить лишнюю точку на том же месте.
     const nodes = drawn.filter((n, i) => !i || Math.hypot(n.x - drawn[i - 1]!.x, n.y - drawn[i - 1]!.y) > 3 * px);
     if (nodes.length < 2) return;
+    if (typeof target === 'object') {
+      // Маска живёт в долях клипа и всегда замкнута.
+      const item = s.sequence.items[target.itemId];
+      if (!item || nodes.length < 3) return s.inform('penShort');
+      const { place } = placeOf(s, item, Math.min(item.duration - s.step, Math.max(0, s.frame - item.start)));
+      const side = (n: PathNode, h: P | undefined) => { if (!h) return undefined; const [a, b] = [toClip(place, n), toClip(place, { x: n.x + h.x, y: n.y + h.y })]; return { x: b.x - a.x, y: b.y - a.y }; };
+      const own = nodes.map((n) => { const [a, b] = [side(n, n.in), side(n, n.out)]; return { ...toClip(place, n), ...(a ? { in: a } : {}), ...(b ? { out: b } : {}) }; });
+      if (s.run(addMask, { itemId: item.id, effectId: target.effectId, kind: 'path', nodes: own })) s.ui.setState({ mask: s.sequence.items[item.id]!.masks.at(-1)!.id });
+      return;
+    }
     const xs = nodes.map((n) => n.x);
     const ys = nodes.map((n) => n.y);
     const [cx, cy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];

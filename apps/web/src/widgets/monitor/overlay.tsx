@@ -1,11 +1,12 @@
 'use client';
 
-import { valueAt, type Item, type Mask, type Tick } from '@editor/schema';
-import { artBox, artSize, geometry, type Layout } from '@editor/engine';
-import { editText, setMany } from '@editor/timeline';
+import { invert, through, valueAt, type Item, type Mask, type PathNode, type Tick } from '@editor/schema';
+import { artBox, artSize, flatten, geometry, maskPlane, type Layout } from '@editor/engine';
+import { correctMask, editText, setMany } from '@editor/timeline';
 import { useEffect, useRef, useState } from 'react';
 import { useEditor, useEditorState, useSequence } from '@/features/editor';
-import { Knots, Writing } from './writing';
+import { Spots } from './spots';
+import { insertKnot, Knots, Outline, Writing } from './writing';
 
 type P = { x: number; y: number };
 type Patch = { path: string[]; value: unknown }[];
@@ -18,6 +19,8 @@ export function Overlay({ readOnly }: { readOnly: boolean }) {
   const maskId = useEditorState((x) => x.mask);
   const side = useEditorState((x) => x.side);
   const writing = useEditorState((x) => x.writing);
+  const vision = useEditorState((x) => x.vision);
+  const pointing = useEditorState((x) => x.tracker);
   useEditorState((x) => x.fonts);
   const playing = useEditorState((x) => x.playing.program);
   const svg = useRef<SVGSVGElement>(null);
@@ -60,7 +63,23 @@ export function Overlay({ readOnly }: { readOnly: boolean }) {
     svg.current!.setPointerCapture(e.pointerId);
     drag.current = { from: point(e), make, last: null, tick };
   };
-  const send = (values: Patch, at: Tick) => ({ ids: [item.id], values, at });
+  /** Маска, которая едет за объектом: правка действует с этого кадра, и дальше её можно пересчитать. */
+  const put = (values: Patch, at: Tick, done: boolean) => {
+    if (mask?.track) {
+      const args = { itemId: item.id, maskId: mask.id, values: Object.fromEntries(values.map((q) => [q.path[3]!, q.value])), at };
+      if (!done) s.tweak(correctMask, args);
+      else if (s.settle(correctMask, args)) s.ui.setState({ retrack: mask.id });
+      return;
+    }
+    const args = { ids: [item.id], values, at };
+    if (done) s.settle(setMany, args);
+    else s.tweak(setMany, args);
+  };
+  const plane = mask ? ((vision?.maskId === mask.id && vision.live?.plane) || maskPlane(mask, t)) : null;
+  const undo = plane && invert(plane);
+  /** Координаты самой маски, до того как она уехала. */
+  const own = (x: number, y: number): P => { const q = plane ? through(plane, x, y) : { x, y }; return at(q.x, q.y); };
+  const into = (p: P): P => { const q = inverse(p); return undo ? through(undo, q.x, q.y) : q; };
   const px = 1 / (svg.current?.getScreenCTM()?.a || 1);
   const v = (a: { value: number }) => valueAt(a, t);
   const m = item.motion;
@@ -124,11 +143,11 @@ export function Overlay({ readOnly }: { readOnly: boolean }) {
   return (
     <svg
       ref={svg} viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 size-full touch-none overflow-hidden"
-      onPointerMove={(e) => { if (wider(e, false)) return; const d = drag.current; if (d) { d.last = d.make(point(e), e); s.tweak(setMany, send(d.last, d.tick)); } }}
-      onPointerUp={(e) => { if (wider(e, true)) return; const d = drag.current; drag.current = null; if (d?.last) s.settle(setMany, send(d.last, d.tick)); }}
+      onPointerMove={(e) => { if (wider(e, false)) return; const d = drag.current; if (d) { d.last = d.make(point(e), e); put(d.last, d.tick, false); } }}
+      onPointerUp={(e) => { if (wider(e, true)) return; const d = drag.current; drag.current = null; if (d?.last) put(d.last, d.tick, true); }}
       onPointerCancel={() => { drag.current = null; width.current = undefined; s.settle(null); }}
     >
-      {mask ? <MaskShape mask={mask} t={t} at={at} inverse={inverse} aspect={g.width / g.height} px={px} begin={begin} handle={handle} from={() => drag.current!.from} /> : (
+      {pointing?.itemId === item.id ? <Spots item={item} t={t} at={at} inverse={inverse} point={point} px={px} /> : mask?.kind === 'path' ? <PathMask mask={mask} t={t} at={own} inverse={into} aspect={g.width / g.height} px={px} point={point} begin={begin} from={() => drag.current!.from} put={(value, done) => put([{ path: ['masks', mask.id, 'params', 'path'], value }], tick, done)} /> : mask ? <MaskShape mask={mask} t={t} at={own} inverse={into} aspect={g.width / g.height} px={px} begin={begin} handle={handle} from={() => drag.current!.from} /> : (
         <>
           <polygon points={corners.map((p) => `${p.x},${p.y}`).join(' ')} className={`fill-transparent stroke-accent ${write ? 'cursor-text' : 'cursor-move'}`} vectorEffect="non-scaling-stroke" onPointerDown={write ? undefined : begin(move)} onDoubleClick={() => item.text && s.write({ id: item.id, from: 0, to: item.text.content.length })} />
           {!write && <><path d={`M${top.x} ${top.y}L${up.x} ${up.y}`} className="stroke-accent" vectorEffect="non-scaling-stroke" />
@@ -200,6 +219,23 @@ function MaskShape({ mask, t, at, inverse, aspect, px, begin, handle, from }: {
       {([[0.5, 0], [-0.5, 0]] as const).map(([u, v]) => handle(spot(u, v), `x${u}`, 'ew-resize', (p) => [set('width', Math.max(0.01, Math.abs(own(p).x) * 2))]))}
       {([[0, 0.5], [0, -0.5]] as const).map(([u, v]) => handle(spot(u, v), `y${v}`, 'ns-resize', (p) => [set('height', Math.max(0.01, Math.abs(own(p).y) * 2))]))}
       {handle(up, 'r', 'grab', turn)}
+    </>
+  );
+}
+
+/** Маска пером: тянется целиком за линию и по точкам. Двойной щелчок по линии ставит новую точку (MK-02). */
+function PathMask({ mask, t, at, inverse, aspect, px, point, begin, from, put }: {
+  mask: Mask; t: Tick; at: (x: number, y: number) => P; inverse: (p: P) => P; aspect: number; px: number; point: (e: React.PointerEvent) => P; from: () => P;
+  begin: (make: (p: P, e: React.PointerEvent) => Patch) => (e: React.PointerEvent) => void; put: (nodes: PathNode[], done: boolean) => void;
+}) {
+  const nodes = valueAt(mask.params.path!, t) as PathNode[];
+  const spot = (p: P) => at(p.x, p.y);
+  const line = flatten(nodes).map(spot).map((p) => `${p.x},${p.y}`).join(' ');
+  const move = (p: P): Patch => { const [q, o] = [inverse(p), inverse(from())]; return [{ path: ['masks', mask.id, 'params', 'path'], value: nodes.map((n) => ({ ...n, x: n.x + q.x - o.x, y: n.y + q.y - o.y })) }]; };
+  return (
+    <>
+      <polygon data-mask="path" points={line} className="cursor-move fill-transparent stroke-accent" vectorEffect="non-scaling-stroke" onPointerDown={begin(move)} onDoubleClick={(e) => put(insertKnot(nodes, inverse(point(e as unknown as React.PointerEvent)), aspect), true)} />
+      <Outline nodes={nodes} least={3} put={put} at={spot} from={inverse} point={point} px={px} />
     </>
   );
 }

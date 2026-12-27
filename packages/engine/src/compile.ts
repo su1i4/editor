@@ -1,14 +1,15 @@
-import { defaultCaptionStyle, isSoundEffect, transitionDef, type CaptionStyle, type Item, type ProjectDoc, type Sequence, type Transition } from '@editor/schema';
-import { NEUTRAL_COLOR, type Art, type AudioClip, type Crossing, type Crossings, type Layer, type Look, type Scene, type Span } from './scene';
+import { defaultCaptionStyle, secondsToTicks, isSoundEffect, transitionDef, type CaptionStyle, type Item, type ProjectDoc, type Sequence, type Transition } from '@editor/schema';
+import { matteId, NEUTRAL_COLOR, type Art, type AudioClip, type Crossing, type Crossings, type Layer, type Look, type Scene, type Span } from './scene';
 
 type Edges = { in?: Transition; out?: Transition };
-type Cached<T> = { lane: number; edges: Edges; limit: number | undefined; made: T };
+type Cached<T> = { lane: number | string; edges: Edges; limit: number | undefined; made: T };
 /** Клип не менялся: отдаём тот же объект, и плеер не трогает его декодер. */
 const layers = new WeakMap<Item, Cached<Layer>>();
+const silhouettes = new WeakMap<Item, Cached<Layer>>();
 const sounds = new WeakMap<Item, Cached<AudioClip>>();
 const crossings = new WeakMap<Transition, Crossing>();
 
-function cached<T>(store: WeakMap<Item, Cached<T>>, i: Item, lane: number, edges: Edges, limit: number | undefined, make: () => T): T {
+function cached<T>(store: WeakMap<Item, Cached<T>>, i: Item, lane: number | string, edges: Edges, limit: number | undefined, make: () => T): T {
   const c = store.get(i);
   if (c && c.lane === lane && c.limit === limit && c.edges.in === edges.in && c.edges.out === edges.out) return c.made;
   const made = make();
@@ -61,7 +62,11 @@ export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: 
   const captions = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => o.captions !== false && t.kind === 'caption' && !t.hidden && !t.muted);
   const audios = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => t.kind === 'audio');
   const solo = audios.some((t) => t.solo);
-  const lanes = new Map(videos.filter((t) => !t.hidden && !t.muted).map((t) => [t.id, videos.indexOf(t)]));
+  // Дорожка, которая служит формой, нужна даже скрытой: в других редакторах её привыкли прятать руками.
+  const shapes = new Set(Object.values(seq.items).flatMap((i) => (i.enabled && i.matte ? [i.matte.trackId] : [])));
+  const off = (t: { hidden: boolean; muted: boolean }) => t.hidden || t.muted;
+  const lanes = new Map(videos.filter((t) => !off(t) || shapes.has(t.id)).map((t) => [t.id, videos.indexOf(t)]));
+  const veiled = new Set(videos.filter(off).map((t) => t.id));
   const heard = new Set(audios.filter((t) => !t.muted && (!solo || t.solo)).map((t) => t.id));
   const edges = new Map<string, Edges>();
   const at = (id: string) => edges.get(id) ?? edges.set(id, {}).get(id)!;
@@ -98,15 +103,25 @@ export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: 
     const e = edges.get(i.id) ?? none;
     if (lane !== undefined) {
       const calm = i.id === o.calm;
+      const by = i.matte && lanes.get(i.matte.trackId);
+      const hidden = veiled.has(i.trackId);
+      const place = `${lane}/${by ?? ''}/${hidden}`;
+      const cutter = i.effects.find((x) => x.enabled && x.type === 'removeBackground');
+      const file = cutter && doc.mediaRefs[String(cutter.params.matte?.value ?? '')];
       const layer = (): Layer => {
-        const look: Look = { kind: adjustment ? 'adjustment' : drawn ? 'graphic' : 'media', motion: i.motion, opacity: i.opacity, blend: i.blend, effects: i.effects.filter((x) => x.enabled), masks: i.masks };
+        const look: Look = { kind: adjustment ? 'adjustment' : drawn ? 'graphic' : 'media', motion: i.motion, opacity: i.opacity, blend: i.blend, effects: i.effects.filter((x) => x.enabled), masks: i.masks, ...(i.matte && by !== undefined ? { matte: { lane: by, by: i.matte.by, inverted: i.matte.inverted } } : {}) };
         return {
           ...span(i, e, limit), name: '', lane, ...PLAIN, look,
+          ...(hidden ? { veiled: true } : {}),
           ...(drawn ? { art: { graphic: calm ? { ...i.graphic!, anim: {} } : i.graphic!, ...(i.text ? { text: i.text } : {}), ...(i.shape ? { shape: i.shape } : {}) } } : {}),
           ...(i.time.interpolation === 'nearest' || limit === undefined ? {} : { smooth: true }),
         };
       };
-      scene.layers.push(calm ? layer() : cached(layers, i, lane, e, limit, layer));
+      scene.layers.push(calm ? layer() : cached(layers, i, place, e, limit, layer));
+      // Силуэт идёт по тому же времени, что и сам клип, только из своего файла.
+      if (file) scene.layers.push(cached(silhouettes, i, `${place}/${file.id}`, e, file.duration, () => ({
+        ...span(i, e, file.duration), id: matteId(i.id), sourceId: file.id, sourceIn: i.sourceIn - secondsToTicks(Number(cutter.params.from?.value ?? 0)), name: '', lane: lane + 0.5, helper: true, ...PLAIN,
+      })));
     } else if (heard.has(i.trackId)) {
       scene.audio!.push(cached(sounds, i, 0, e, limit, () => ({
         ...span(i, e, limit), gain: i.audio?.gain.keys?.length ? 1 : (i.audio?.gain.value ?? 1), fadeIn: i.audio?.fadeIn ?? 0, fadeOut: i.audio?.fadeOut ?? 0, keepPitch: i.time.keepPitch ?? true,

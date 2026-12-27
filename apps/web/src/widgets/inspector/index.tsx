@@ -2,7 +2,7 @@
 
 import { BLEND_MODES, effectDef, EASINGS, easingOf, MASK_KINDS, type Easing, type Effect, type Item, type Key, type Mask, type Tick } from '@editor/schema';
 import {
-  addMask, dropKeys, easeKeys, editKeys, enableEffect, moveEffect, propertyOf, removeEffect, removeMask, resetMotion, reverseKeys, setKeys, setLook, setProperty, stretchKeys, updateMask,
+  addMask, dropKeys, easeKeys, editKeys, enableEffect, moveEffect, moveMask, propertyOf, removeEffect, removeMask, resetMotion, reverseKeys, setKeys, setLook, setProperty, stretchKeys, updateMask,
 } from '@editor/timeline';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
@@ -18,6 +18,7 @@ import { SoundFields } from './sound';
 import { ColorTagField, TimeFields } from './time';
 import { AnimFields, LookFields, ShapeFields, TextFields } from './title';
 import { TransitionPanel } from './transition';
+import { MaskTrack, MatteFields, Silhouette, Tracking } from './vision';
 import { EasingSelect, NumberField, Slider } from './controls';
 import { paired, ParamField, pathKey, Property, useLocalTime, type KeyPick, type Keys } from './property';
 
@@ -116,8 +117,10 @@ function Clip({ item, workspaceId, readOnly }: { item: Item; workspaceId: string
               {BLEND_MODES.map((m) => <option key={m} value={m}>{t(`blends.${m}`)}</option>)}
             </select>
           </Plain>
+          <MatteFields item={item} readOnly={readOnly} />
           <Masks {...row} masks={item.masks.filter((m) => !owned.has(m.id))} effectId={null} />
         </Section>}
+        {item.kind === 'media' && !sound && ref?.kind !== 'image' && <Section title={t('tracking')} closed={!item.trackers?.length}><Tracking item={item} readOnly={readOnly} /></Section>}
         {!adjustment && ref?.kind !== 'image' && ref && <Section title={t('time')} closed={!item.time.curve.keys?.length && item.time.curve.value === 1 && !item.time.reverse}><TimeFields item={item} readOnly={readOnly} />{!sound && <ColorTagField mediaRef={ref} readOnly={readOnly} />}</Section>}
         {item.effects.map((e, i) => <EffectBlock key={e.id} {...row} effect={e} index={i} workspaceId={workspaceId} />)}
         <div className="flex flex-wrap gap-2 pt-3">
@@ -227,10 +230,11 @@ function EffectBlock({ effect: e, index, workspaceId, ...row }: Row & { effect: 
             </div>
           )}
           {e.type === 'wheels' && <Wheels item={item} effect={e} t={row.t} readOnly={readOnly} />}
+          {e.type === 'removeBackground' && <Silhouette item={item} effect={e} workspaceId={workspaceId} readOnly={readOnly} />}
           {e.type === 'secondary' && <RangePicker item={item} effect={e} t={row.t} readOnly={readOnly} />}
           {e.type === 'hslCurves' && axis && <CurvePicker item={item} effect={e} t={row.t} readOnly={readOnly} curve={curve} axis={axis} />}
           {e.type === 'eq' && <EqGraph item={item} effect={e} t={row.t} band={band} onBand={setBand} readOnly={readOnly} />}
-          {Object.entries(def.params).filter(([k]) => (!tabbed || k === curve) && (e.type !== 'wheels' || !(k in WHEEL_ROWS) || e.params[k]?.keys?.length || wheelKeys) && (e.type !== 'eq' || k.startsWith(`b${band}`)) && (e.type !== 'impulse' || k !== 'file' || e.params.space?.value === 'file')).map(([k, p]) => (
+          {Object.entries(def.params).filter(([k]) => (!tabbed || k === curve) && (e.type !== 'wheels' || !(k in WHEEL_ROWS) || e.params[k]?.keys?.length || wheelKeys) && (e.type !== 'eq' || k.startsWith(`b${band}`)) && (e.type !== 'removeBackground' || (k !== 'matte' && k !== 'from')) && (e.type !== 'impulse' || k !== 'file' || e.params.space?.value === 'file')).map(([k, p]) => (
             <Property key={k} {...row} path={['effects', e.id, 'params', k]} label={t(`params.${e.type === 'eq' ? k.slice(2) : k}`)} animate={p.type !== 'lut' && p.type !== 'sound'}>
               {(v, edit) => <ParamField def={p} value={v} edit={edit} tone={k} lut={p.type === 'lut' ? <LutField workspaceId={workspaceId} value={v as string} edit={edit} /> : p.type === 'sound' && <SoundFile value={v as string} edit={edit} />} />}
             </Property>
@@ -258,6 +262,8 @@ function SoundFile({ value, edit }: { value: string; edit: { onCommit: (v: unkno
 }
 
 function mask(s: ReturnType<typeof useEditor>, item: Item, effectId: string | null, kind: (typeof MASK_KINDS)[number]): void {
+  s.ui.setState({ tracker: null });
+  if (kind === 'path') { s.ui.setState({ pen: { itemId: item.id, effectId }, mask: null }); return s.inform('penMask'); }
   if (!s.run(addMask, { itemId: item.id, effectId, kind })) return;
   s.ui.setState({ mask: s.sequence.items[item.id]?.masks.at(-1)?.id ?? null });
 }
@@ -281,24 +287,27 @@ function Masks({ masks, effectId, ...row }: Row & { masks: Mask[]; effectId: str
       {masks.map((m, i) => (
         <div key={m.id} className="mt-1 grid gap-1 rounded bg-raised/40 py-1.5 pr-1">
           <div className="flex items-center gap-2 pl-2 text-sm">
-            <button type="button" aria-pressed={shown === m.id} title={t('showMask')} onClick={() => s.ui.setState({ mask: shown === m.id ? null : m.id })} className="flex-1 truncate text-left aria-pressed:text-accent">{t(`masks.${m.kind}`)}</button>
+            <button type="button" aria-pressed={shown === m.id} title={t('showMask')} onClick={() => s.ui.setState({ mask: shown === m.id ? null : m.id, tracker: null })} className="flex-1 truncate text-left aria-pressed:text-accent">{t(`masks.${m.kind}`)}</button>
             {i > 0 && (
               <select aria-label={t('maskMode')} value={m.mode} disabled={readOnly} onChange={(x) => s.run(updateMask, { itemId: item.id, maskId: m.id, mode: x.target.value as Mask['mode'] })} className="h-7 rounded bg-raised px-1">
                 {(['add', 'subtract', 'intersect'] as const).map((k) => <option key={k} value={k}>{t(`modes.${k}`)}</option>)}
               </select>
             )}
             <label className="flex items-center gap-1 text-muted"><input type="checkbox" checked={m.inverted} disabled={readOnly} onChange={(x) => s.run(updateMask, { itemId: item.id, maskId: m.id, inverted: x.target.checked })} className="size-4 accent-accent" />{t('invert')}</label>
+            {!readOnly && i > 0 && <button type="button" aria-label={t('maskUp')} title={t('maskUp')} onClick={() => s.run(moveMask, { itemId: item.id, maskId: m.id, before: masks[i - 1]!.id })} className="grid size-6 place-items-center rounded text-muted hover:bg-raised hover:text-text">↑</button>}
             {!readOnly && <button type="button" aria-label={t('removeMask')} title={t('removeMask')} onClick={() => s.run(removeMask, { itemId: item.id, maskId: m.id })} className="grid size-6 place-items-center rounded text-muted hover:bg-raised hover:text-bad">×</button>}
           </div>
+          <MaskTrack item={item} mask={m} readOnly={readOnly} />
           {field(['masks', m.id, 'feather'], t('feather'), { min: 0, max: 100, unit: '%' })}
-          {m.kind !== 'path' && field(['masks', m.id, 'expansion'], t('expansion'), { min: -50, max: 50, unit: '%' })}
+          {field(['masks', m.id, 'expansion'], t('expansion'), { min: -50, max: 50, unit: '%' })}
           {field(['masks', m.id, 'opacity'], t('opacity'), { min: 0, max: 100, unit: '%' })}
-          {Object.keys(m.params).map((k) => field(['masks', m.id, 'params', k], t(`maskParams.${k}`), k === 'rotation' ? { min: -180, max: 180, unit: '°' } : { min: k === 'x' || k === 'y' ? -50 : 0, max: k === 'radius' ? 100 : k === 'x' || k === 'y' ? 150 : 200, unit: '%' }))}
+          {m.kind === 'path' && <Property {...row} path={['masks', m.id, 'params', 'path']} label={t('maskParams.path')}>{(v) => <span className="text-muted">{t('maskNodes', { n: (v as unknown[]).length })}</span>}</Property>}
+          {Object.keys(m.params).filter((k) => k !== 'path').map((k) => field(['masks', m.id, 'params', k], t(`maskParams.${k}`), k === 'rotation' ? { min: -180, max: 180, unit: '°' } : { min: k === 'x' || k === 'y' ? -50 : 0, max: k === 'radius' ? 100 : k === 'x' || k === 'y' ? 150 : 200, unit: '%' }))}
         </div>
       ))}
       {effectId === null && !readOnly && (
         <div className="flex gap-1 pl-7">
-          {MASK_KINDS.map((k) => <button key={k} type="button" title={t(`addMask.${k}`)} aria-label={t(`addMask.${k}`)} onClick={() => mask(s, item, null, k)} className="grid h-7 w-9 place-items-center rounded text-muted hover:bg-raised hover:text-text"><svg viewBox="0 0 16 16" className="size-4 fill-none stroke-current stroke-[1.400]" aria-hidden><path d={{ rectangle: 'M2 4h12v8H2z', ellipse: 'M8 3.500c3.500 0 6 2 6 4.500s-2.500 4.500-6 4.500S2 10.500 2 8s2.500-4.500 6-4.500z', linear: 'M2 8h12M4 11h8M6 14h4' }[k]} /></svg></button>)}
+          {MASK_KINDS.map((k) => <button key={k} type="button" title={t(`addMask.${k}`)} aria-label={t(`addMask.${k}`)} onClick={() => mask(s, item, null, k)} className="grid h-7 w-9 place-items-center rounded text-muted hover:bg-raised hover:text-text"><svg viewBox="0 0 16 16" className="size-4 fill-none stroke-current stroke-[1.400]" aria-hidden><path d={{ rectangle: 'M2 4h12v8H2z', ellipse: 'M8 3.500c3.500 0 6 2 6 4.500s-2.500 4.500-6 4.500S2 10.500 2 8s2.500-4.500 6-4.500z', linear: 'M2 8h12M4 11h8M6 14h4', path: 'M3 13C3 7 7 3 13 3M1.500 11.500h3v3h-3zM11.500 1.500h3v3h-3z' }[k]} /></svg></button>)}
         </div>
       )}
     </>

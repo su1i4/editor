@@ -19,13 +19,13 @@ export type Status =
 /** Записи проекта вместе с файлами, которые ещё только едут на сервер. */
 export function buildEntries(doc: ProjectDoc, assets: Asset[], items: Record<string, LocalItem>): Entry[] {
   const byId = new Map(assets.map((a) => [a.id, a]));
-  const entries: Entry[] = Object.values(doc.mediaRefs).map((ref) => ({
+  const entries: Entry[] = Object.values(doc.mediaRefs).filter((ref) => !ref.matteOf).map((ref) => ({
     id: ref.id, name: ref.name, binId: ref.binId ?? null, ref,
     asset: byId.get(ref.assetId) ?? null,
     local: items[ref.id] ?? null,
   }));
   for (const local of Object.values(items)) {
-    if (doc.mediaRefs[local.refId]) continue;
+    if (doc.mediaRefs[local.refId] || local.hidden) continue;
     entries.push({ id: local.refId, name: local.name, binId: local.binId, ref: null, asset: null, local });
   }
   return entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id));

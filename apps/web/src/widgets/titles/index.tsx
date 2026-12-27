@@ -37,7 +37,7 @@ export function Titles({ readOnly }: { readOnly: boolean }) {
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(5.500rem,1fr))] gap-1.5">
         {SHAPE_KINDS.map((k) => (
           <li key={k}>
-            <button type="button" disabled={readOnly} aria-pressed={k === 'path' ? pen : undefined} onClick={() => addShape(k)} className="grid w-full justify-items-center gap-1 rounded bg-raised px-1 py-2 text-xs hover:bg-raised-hover aria-pressed:text-accent disabled:opacity-50">
+            <button type="button" disabled={readOnly} aria-pressed={k === 'path' ? pen === true : undefined} onClick={() => addShape(k)} className="grid w-full justify-items-center gap-1 rounded bg-raised px-1 py-2 text-xs hover:bg-raised-hover aria-pressed:text-accent disabled:opacity-50">
               <svg viewBox="0 0 24 24" className="size-6 fill-none stroke-current stroke-[1.500]" aria-hidden><path d={ICONS[k]} /></svg><span className="truncate">{t(`kinds.${k}`)}</span>
             </button>
           </li>

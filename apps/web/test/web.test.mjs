@@ -179,3 +179,14 @@ test('согласование кадров: испорченный кадр в�
   const same = matchColor(data(want), data(want));
   assert.ok(Math.abs(same.shadowsLevel) < 1 && Math.abs(same.midsLevel) < 1 && Math.abs(same.highlightsLevel) < 1 && same.saturation === 0, 'одинаковые кадры трогать незачем');
 });
+
+test('привязка к точкам: сдвиг, поворот с масштабом, порядок углов', async () => {
+  const { follow, unwrap, clockwise } = await import('../src/features/editor/attach.mjs');
+  assert.deepEqual(follow([{ x: 10, y: 10 }], [{ x: 30, y: 5 }], { x: 100, y: 50 }), { x: 120, y: 45, zoom: 1, turn: 0 });
+  // Отрезок повернулся на четверть и стал вдвое длиннее.
+  const r = follow([{ x: 0, y: 0 }, { x: 10, y: 0 }], [{ x: 5, y: 5 }, { x: 5, y: 25 }], { x: 10, y: 10 });
+  for (const [k, v] of Object.entries({ x: -15, y: 25, zoom: 2, turn: 90 })) assert.ok(Math.abs(r[k] - v) < 1e-9, k);
+  assert.deepEqual(unwrap([170, 179, -179, -170, 175]), [170, 179, 181, 190, 175]);
+  const quad = [{ x: 1, y: 1 }, { x: 9, y: 2 }, { x: 8, y: 9 }, { x: 0, y: 8 }];
+  assert.deepEqual(clockwise([quad[2], quad[0], quad[3], quad[1]]), quad);
+});

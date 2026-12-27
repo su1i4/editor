@@ -16,6 +16,7 @@ export const TOOLS = ['select', 'forward', 'ripple', 'roll', 'rate', 'razor', 's
 export type Tool = (typeof TOOLS)[number];
 /** Что показано в левой верхней панели рядом с Program. */
 export const SIDES = ['source', 'props', 'titles', 'captions', 'effects', 'color', 'scopes'] as const;
+export type Vision = { kind: 'mask' | 'points' | 'faces' | 'person'; itemId: string; maskId?: string; done: number; total: number; stop: () => void; live?: { t: Tick; plane?: readonly number[]; spots?: number[] } };
 export type Side = (typeof SIDES)[number];
 export type Panel = 'library' | 'source' | 'program' | 'timeline';
 export type Marks = { in: Tick | null; out: Tick | null };
@@ -56,7 +57,13 @@ export type EditorState = {
   /** Титр, который набирают на мониторе, и выделенный кусок его текста. */
   writing: { id: string; from: number; to: number } | null;
   /** Рисуют контур пером. */
-  pen: boolean;
+  pen: boolean | { itemId: string; effectId: string | null };
+  /** Разбор ролика, который идёт сейчас: трекинг, лица, силуэт. live: где объект на последнем посчитанном кадре. */
+  vision: Vision | null;
+  /** Маску поправили на середине пути: предлагаем пересчитать дальше. */
+  retrack: string | null;
+  /** Точки трекинга на мониторе: уже найденные или те, что ещё ставят. */
+  tracker: { itemId: string; id: string } | { itemId: string; placing: number; spots: { x: number; y: number }[] } | null;
   /** Растёт, когда приехал шрифт: рамки титров пересчитываются. */
   fonts: number;
   /** Кривые скорости поверх клипов. */
@@ -113,7 +120,7 @@ export class EditorSession {
     const sequenceId = doc.document.sequenceOrder[0]!;
     this.ui = createStore<EditorState>(() => ({
       sequenceId, selection: new Set(), gap: null, tool: 'select', snapping: true, draft: null, hint: null, marks: {}, source: null,
-      sourceMarks: {}, patch: {}, untargeted: new Set(), scale: 240_000 / 40, scroll: 0, trackSize: 'medium', focus: 'timeline', side: 'source', scope: 'waveform', view: { p3: false, warn: false }, reference: null, mask: null, transition: null, writing: null, pen: false, fonts: 0, speedLines: false, volumeLines: true, record: null,
+      sourceMarks: {}, patch: {}, untargeted: new Set(), scale: 240_000 / 40, scroll: 0, trackSize: 'medium', focus: 'timeline', side: 'source', scope: 'waveform', view: { p3: false, warn: false }, reference: null, mask: null, transition: null, writing: null, pen: false, vision: null, retrack: null, tracker: null, fonts: 0, speedLines: false, volumeLines: true, record: null,
       maximized: null, loop: false, guides: false, quality: 0, playing: { source: false, program: false }, stats: null, fatal: null, notice: null, typing: null, dialog: null,
     }));
     this.unsubscribe = doc.subscribe(() => this.documentChanged());
@@ -122,6 +129,7 @@ export class EditorSession {
 
   dispose(): void {
     this.unsubscribe();
+    this.state.vision?.stop();
     this.setReference(null);
     this.program?.dispose();
     this.source?.dispose();

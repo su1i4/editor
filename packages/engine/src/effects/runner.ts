@@ -4,7 +4,7 @@ import { HEAD, packParams, paramFunctions, type Pass } from './common';
 import { TexturePool, Uniforms, type Tex } from './gpu';
 import { TRANSITION_HEAD, TRANSITION_SHADERS } from './transitions';
 import { blendShader } from './blend';
-import { MASK_FLOATS, maskShader, packMasks } from './masks';
+import { flatten, MASK_FLOATS, maskShader, packMasks, PATH_POINTS, pathRows } from './masks';
 
 /** Прошлый кадр клипа или null, если его ещё нет. */
 export type History = (back: number) => GPUTextureView | null;
@@ -19,6 +19,8 @@ export type EffectContext = {
   /** Из координат рисунка в координаты клипа. */
   inverse: readonly number[];
   clipAspect: number;
+  /** Силуэт человека для удаления фона. Нет: ещё не посчитан или не загрузился. */
+  matte?: GPUTextureView | undefined;
 };
 
 const FLOATS = 52;
@@ -125,6 +127,23 @@ export class EffectRunner {
     return view;
   }
 
+  /** Точки контуров: число режем на грубую и точную часть, иначе на 4K край дрожит. */
+  private pathView(masks: readonly Mask[], t: Tick): GPUTextureView | undefined {
+    const rows = pathRows(masks, t);
+    if (!rows.length) return undefined;
+    const key = `path${JSON.stringify(rows)}`;
+    let view = this.curves.get(key);
+    if (!view) {
+      const px = new Float32Array(PATH_POINTS * rows.length * 4);
+      const part = (v: number) => { const hi = Math.round(v * 256) / 256; return [hi, v - hi] as const; };
+      rows.forEach((nodes, row) => flatten(nodes).forEach((p, i) => { const [x, y] = [part(p.x), part(p.y)]; px.set([x[0], y[0], x[1], y[1]], (row * PATH_POINTS + i) * 4); }));
+      view = this.upload(px, PATH_POINTS, rows.length).createView();
+      if (this.curves.size > 200) this.curves.clear();
+      this.curves.set(key, view);
+    }
+    return view;
+  }
+
   private describe(key: string, code: () => string): GPURenderPipelineDescriptor {
     const module = this.device.createShaderModule({ code: code(), label: key });
     return { label: key, layout: this.pipelineLayout, vertex: { module }, fragment: { module, targets: [{ format: 'rgba16float' }] } };
@@ -201,6 +220,8 @@ export class EffectRunner {
     let passes = SHADERS[type];
     if (def.history) passes = def.history(number).map((back, i) => ({ ...passes[0]!, aux: { back }, x: i + 1 }));
 
+    if (passes.some((p) => p.aux === 'matte') && !c.matte) return input;
+
     let current = input;
     passes.forEach((pass, i) => {
       let aux: GPUTextureView | undefined;
@@ -208,6 +229,7 @@ export class EffectRunner {
       let [x, y] = [pass.x ?? 0, 0];
       if (pass.aux === 'curve') aux = this.curveView(e, c.t);
       else if (pass.aux === 'hsl') aux = this.hslView(e, c.t);
+      else if (pass.aux === 'matte') aux = c.matte;
       else if (pass.aux === 'lut') {
         const l = this.luts.get(number('lut') as unknown as string);
         if (l) {
@@ -262,7 +284,15 @@ export class EffectRunner {
     const u = this.uniforms.take(MASK_FLOATS);
     packMasks(u.data, { width: src.width, height: src.height, amount, masks, t: c.t, inverse: c.inverse, clipAspect: c.clipAspect, cut });
     const out = this.pool.take(src.width, src.height);
-    this.draw(c.encoder, this.pipeline('mask', () => maskShader), out, u, src.view, orig.view);
+    this.draw(c.encoder, this.pipeline('mask', () => maskShader), out, u, src.view, orig.view, this.pathView(masks, c.t));
+    return out;
+  }
+  /** Форму картинке задаёт другая дорожка: её прозрачность или яркость (CL-09). */
+  matted(pic: Tex, matte: Tex, by: 'alpha' | 'luma', inverted: boolean, encoder: GPUCommandEncoder): Tex {
+    const u = this.uniforms.take(FLOATS);
+    u.data.set([pic.width, pic.height, 0, 0, 0, 0, by === 'luma' ? 1 : 0, inverted ? 1 : 0]);
+    const out = this.pool.take(pic.width, pic.height);
+    this.draw(encoder, this.pipeline('matte', () => `${HEAD}\n@fragment fn fs(v: VOut) -> @location(0) vec4f { let m = O(v.uv); let k = select(m.a, lum(enc3(m.rgb)), u.x > 0.5); return T(v.uv) * clamp(mix(k, 1.0 - k, u.y), 0.0, 1.0); }`), out, u, pic.view, matte.view);
     return out;
   }
   /** Перенос света: края вырезанного человека подхватывают свет фона. */

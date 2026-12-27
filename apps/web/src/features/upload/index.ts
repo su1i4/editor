@@ -23,6 +23,8 @@ export type LocalItem = {
   info: LocalInfo;
   progress: UploadProgress | null;
   error: unknown;
+  /** Служебный файл: в медиатеке не показываем. */
+  hidden?: boolean;
 };
 
 type State = { items: Record<string, LocalItem> };
@@ -67,12 +69,18 @@ export function addTake(ctx: Context, file: File, take: NonNullable<MediaRef['ta
   return new Promise((resolve, reject) => start(ctx, refId, { file, folders: [] }, binFor(ctx, null, [folder], new Map()), 'add', { take, onLinked: () => resolve(refId), onFailed: reject }));
 }
 
+/** Силуэт человека (MK-10): файл нужен проекту, но в медиатеке его не видно. */
+export function addSilhouette(ctx: Context, file: File, of: string): Promise<string> {
+  const refId = crypto.randomUUID();
+  return new Promise((resolve, reject) => start(ctx, refId, { file, folders: [] }, null, 'add', { matteOf: of, onLinked: () => resolve(refId), onFailed: reject }));
+}
+
 /** Продолжить прерванную выгрузку или подставить другой файл на место прежнего. */
 export function replaceFile(ctx: Context, refId: string, picked: PickedFile): void {
   start(ctx, refId, picked, ctx.store.document.mediaRefs[refId]?.binId ?? null, 'replace');
 }
 
-function start(ctx: Context, refId: string, picked: PickedFile, binId: string | null, mode: 'add' | 'replace', extra: { take?: MediaRef['take']; onLinked?: () => void; onFailed?: (e: unknown) => void } = {}): void {
+function start(ctx: Context, refId: string, picked: PickedFile, binId: string | null, mode: 'add' | 'replace', extra: { take?: MediaRef['take']; matteOf?: string; onLinked?: () => void; onFailed?: (e: unknown) => void } = {}): void {
   controllers.get(refId)?.abort();
   const { file } = picked;
   const name = file.name.replace(/\0/g, '').slice(0, 500) || 'file';
@@ -80,7 +88,7 @@ function start(ctx: Context, refId: string, picked: PickedFile, binId: string | 
   const controller = new AbortController();
   controllers.set(refId, controller);
   useUploads.setState((s) => ({
-    items: { ...s.items, [refId]: { refId, name, file, binId, assetId: null, info: {}, progress: null, error: null } },
+    items: { ...s.items, [refId]: { refId, name, file, binId, assetId: null, info: {}, progress: null, error: null, ...(extra.matteOf ? { hidden: true } : {}) } },
   }));
   void work();
 
@@ -105,7 +113,7 @@ function start(ctx: Context, refId: string, picked: PickedFile, binId: string | 
           };
           linked =
             mode === 'add'
-              ? ctx.store.run(addMedia, { id: refId, assetId, name, interpretation: {}, ...(extra.take ? { take: extra.take } : {}), ...(binId ? { binId } : {}), ...strip(facts) }, { history: false })
+              ? ctx.store.run(addMedia, { id: refId, assetId, name, interpretation: {}, ...(extra.take ? { take: extra.take } : {}), ...(extra.matteOf ? { matteOf: extra.matteOf } : {}), ...(binId ? { binId } : {}), ...strip(facts) }, { history: false })
               : ctx.store.run(relinkMedia, { id: refId, assetId, name, ...strip(facts) });
           extra.onLinked?.();
         },

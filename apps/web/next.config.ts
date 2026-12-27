@@ -26,6 +26,8 @@ const config: NextConfig = {
       { source: '/lab', headers: isolation },
       // Файлы сборки, в том числе воркеры, загружаются и с изолированных страниц.
       { source: '/_next/:path*', headers: [isolation[1]!] },
+      // Модели и onnxruntime: он запускает свои потоки сам.
+      { source: '/vision/:path*', headers: [isolation[1]!, { key: 'Cache-Control', value: 'public, max-age=604800' }] },
     ];
   },
   /** Сайт и api на одном адресе: cookie остаются своими, CORS не нужен. */

@@ -16,9 +16,10 @@
     "@mediabunny/aac-encoder": "^1.66.8",
     "@mediabunny/flac-encoder": "^1.66.8",
     "@mediabunny/mp3-encoder": "^1.66.8",
-    "harfbuzzjs": "1.6.4",
     "gifenc": "^1.0.3",
-    "mediabunny": "^1.66.8"
+    "harfbuzzjs": "1.6.4",
+    "mediabunny": "^1.66.8",
+    "onnxruntime-web": "1.31.1"
   },
   "devDependencies": {
     "@webgpu/types": "^0.1.74"

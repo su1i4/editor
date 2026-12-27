@@ -103,9 +103,13 @@ export function Writing({ item, write, spot, back, point, px }: Space & { item: 
 export function Knots({ item, spot, back, point, px }: Space & { item: Item }) {
   const s = useEditor();
   const unit = s.sequence.height / 100;
-  const nodes = item.shape!.nodes ?? [];
-  const drag = useRef<{ i: number; part: 'node' | 'in' | 'out'; last: PathNode[] | null } | null>(null);
-  const put = (next: PathNode[], done: boolean) => { const args = { ids: [item.id], patch: { nodes: next } }; if (done) s.settle(editShape, args); else s.tweak(editShape, args); };
+  const put = (nodes: PathNode[], done: boolean) => { const args = { ids: [item.id], patch: { nodes } }; if (done) s.settle(editShape, args); else s.tweak(editShape, args); };
+  return <Outline nodes={item.shape!.nodes ?? []} least={2} put={put} at={(p) => spot(p.x * unit, p.y * unit)} from={(p) => { const q = back(p); return { x: q.x / unit, y: q.y / unit }; }} point={point} px={px} />;
+}
+
+/** Точки и ручки контура. Alt и щелчок: угол или дуга. Двойной щелчок: убрать точку. at: из координат контура в кадр, from: обратно. */
+export function Outline({ nodes, least, put, at: spot, from, point, px }: { nodes: PathNode[]; least: number; put: (nodes: PathNode[], done: boolean) => void; at: (p: P) => P; from: (p: P) => P; point: (e: React.PointerEvent) => P; px: number }) {
+  const drag = useRef<{ i: number; part: 'node' | 'in' | 'out'; start: PathNode[]; last: PathNode[] | null } | null>(null);
   const start = (i: number, part: 'node' | 'in' | 'out') => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -116,7 +120,7 @@ export function Knots({ item, spot, back, point, px }: Space & { item: Item }) {
       return put(nodes.map((q, k) => (k !== i ? q : n.in || n.out ? { x: n.x, y: n.y } : { x: n.x, y: n.y, in: { x: -bend.x, y: -bend.y }, out: bend })), true);
     }
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { i, part, last: null };
+    drag.current = { i, part, start: nodes, last: null };
   };
   const on = (i: number, part: 'node' | 'in' | 'out') => ({
     onPointerDown: start(i, part),
@@ -124,9 +128,8 @@ export function Knots({ item, spot, back, point, px }: Space & { item: Item }) {
       const d = drag.current;
       if (!d) return;
       e.stopPropagation();
-      const q = back(point(e));
-      const at = { x: q.x / unit, y: q.y / unit };
-      d.last = (s.sequence.items[item.id]!.shape!.nodes ?? []).map((n, k) => {
+      const at = from(point(e));
+      d.last = d.start.map((n, k) => {
         if (k !== d.i) return n;
         if (d.part === 'node') return { ...n, ...at };
         const h = { x: at.x - n.x, y: at.y - n.y };
@@ -139,18 +142,32 @@ export function Knots({ item, spot, back, point, px }: Space & { item: Item }) {
     },
     onPointerUp: (e: React.PointerEvent) => { const d = drag.current; drag.current = null; if (!d) return; e.stopPropagation(); if (d.last) put(d.last, true); },
   });
-  const at = (x: number, y: number) => spot(x * unit, y * unit);
   return (
     <>
       {nodes.map((n, i) => {
-        const p = at(n.x, n.y);
+        const p = spot(n);
         return (
           <g key={i}>
-            {(['in', 'out'] as const).map((k) => { const h = n[k]; if (!h) return null; const q = at(n.x + h.x, n.y + h.y); return <g key={k}><path d={`M${p.x} ${p.y}L${q.x} ${q.y}`} className="stroke-text/70" vectorEffect="non-scaling-stroke" /><circle cx={q.x} cy={q.y} r={4 * px} className="cursor-pointer fill-accent" {...on(i, k)} /></g>; })}
-            <rect x={p.x - 4.5 * px} y={p.y - 4.5 * px} width={9 * px} height={9 * px} className="cursor-pointer fill-text stroke-black" vectorEffect="non-scaling-stroke" {...on(i, 'node')} onDoubleClick={(e) => { e.stopPropagation(); if (nodes.length > 2) put(nodes.filter((_, k) => k !== i), true); }} />
+            {(['in', 'out'] as const).map((k) => { const h = n[k]; if (!h) return null; const q = spot({ x: n.x + h.x, y: n.y + h.y }); return <g key={k}><path d={`M${p.x} ${p.y}L${q.x} ${q.y}`} className="stroke-text/70" vectorEffect="non-scaling-stroke" /><circle cx={q.x} cy={q.y} r={4 * px} className="cursor-pointer fill-accent" {...on(i, k)} /></g>; })}
+            <rect data-knot={i} x={p.x - 4.5 * px} y={p.y - 4.5 * px} width={9 * px} height={9 * px} className="cursor-pointer fill-text stroke-black" vectorEffect="non-scaling-stroke" {...on(i, 'node')} onDoubleClick={(e) => { e.stopPropagation(); if (nodes.length > least) put(nodes.filter((_, k) => k !== i), true); }} />
           </g>
         );
       })}
     </>
   );
+}
+
+/** Новая точка на контуре рядом с местом щелчка. Форма контура от этого не меняется. */
+export function insertKnot(nodes: PathNode[], p: P, aspect: number): PathNode[] {
+  const lerp = (a: P, b: P, t: number): P => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  let best = { d: Infinity, i: 0, t: 0.5 };
+  const curve = (i: number) => { const [a, b] = [nodes[i]!, nodes[(i + 1) % nodes.length]!]; return [a, { x: a.x + (a.out?.x ?? 0), y: a.y + (a.out?.y ?? 0) }, { x: b.x + (b.in?.x ?? 0), y: b.y + (b.in?.y ?? 0) }, b] as [P, P, P, P]; };
+  const split = ([a, b, c, d]: [P, P, P, P], t: number) => { const [ab, bc, cd] = [lerp(a, b, t), lerp(b, c, t), lerp(c, d, t)]; const [l, r] = [lerp(ab, bc, t), lerp(bc, cd, t)]; return { ab, l, m: lerp(l, r, t), r, cd }; };
+  nodes.forEach((_, i) => { for (let k = 1; k < 40; k++) { const { m } = split(curve(i), k / 40); const d = Math.hypot((m.x - p.x) * aspect, m.y - p.y); if (d < best.d) best = { d, i, t: k / 40 }; } });
+  const [a, b] = [nodes[best.i]!, nodes[(best.i + 1) % nodes.length]!];
+  const { ab, l, m, r, cd } = split(curve(best.i), best.t);
+  const by = (o: P, q: P) => ({ x: q.x - o.x, y: q.y - o.y });
+  const bent = !!(a.out || b.in);
+  const next = nodes.map((n) => (!bent ? n : n === a ? { ...n, out: by(a, ab) } : n === b ? { ...n, in: by(b, cd) } : n));
+  return [...next.slice(0, best.i + 1), bent ? { ...m, in: by(m, l), out: by(m, r) } : m, ...next.slice(best.i + 1)];
 }

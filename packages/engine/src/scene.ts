@@ -50,6 +50,8 @@ export type Look = {
   blend: Item['blend'];
   effects: Effect[];
   masks: Mask[];
+  /** Форму задаёт дорожка с этим номером (CL-09). */
+  matte?: { lane: number; by: 'alpha' | 'luma'; inverted: boolean };
 };
 
 /** Титр, фигура или субтитр: рисуем сами, файла нет. */
@@ -66,6 +68,10 @@ export type Layer = Span & {
   /** Есть у клипов проекта. Без него действуют простые x, y, scale ниже. */
   look?: Look;
   cross?: Crossings;
+  /** Силуэт к слою, чей номер в id до решётки: сам в кадр не рисуется (MK-10). */
+  helper?: boolean;
+  /** Дорожка скрыта и нужна только как форма для другой. */
+  veiled?: boolean;
   /** Между кадрами исходника показывать смесь соседних (CL-06). */
   smooth?: boolean;
   name: string;
@@ -105,6 +111,7 @@ export const NEUTRAL_COLOR: ColorSettings = { exposure: 0, contrast: 1, saturati
 
 /** Нужен ли слою файл: у титров и слоёв коррекции его нет. */
 export const hasSource = (l: Layer): boolean => !l.look || l.look.kind === 'media';
+export const matteId = (id: string): string => `${id}#matte`;
 /** Слой коррекции берёт картинку снизу. */
 export const isAdjustment = (l: Layer): boolean => l.look?.kind === 'adjustment';
 

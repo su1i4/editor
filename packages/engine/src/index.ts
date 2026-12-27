@@ -15,4 +15,6 @@ export type { JobResult, PreviewStats, SourceSpec, Luts } from './protocol';
 export type { ViewMode } from './shaders';
 export { geometry } from './renderer';
 export { SCOPES, type ScopeKind } from './scopes';
+export { flatten, maskOutline, maskPlane, maskShape } from './effects/masks';
 export { curveTable } from './effects/runner';
+export * from './vision';

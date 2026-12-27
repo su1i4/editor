@@ -3,7 +3,7 @@ import { VideoSample } from 'mediabunny';
 import { blendIndex, blendShader, KNOCKOUT } from './effects/blend';
 import { Full, TexturePool, Uniforms, type Tex } from './effects/gpu';
 import { amountAt, EffectRunner, paramAt, type EffectContext } from './effects/runner';
-import { crossingAt, isAdjustment, shownFrom, sourceOfSpan, type Crossing, type Layer } from './scene';
+import { crossingAt, isAdjustment, matteId, shownFrom, sourceOfSpan, type Crossing, type Layer, type Look } from './scene';
 import { Scopes, type ScopeKind } from './scopes';
 import { artSize } from './text';
 import type { FontBook } from './text/fonts';
@@ -377,128 +377,175 @@ export class Renderer {
       pass.end();
     };
 
-    let comp = this.pool.take(W, H);
-    encoder.beginRenderPass({ colorAttachments: [{ view: comp.view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: this.alpha ? 0 : 1 } }] }).end();
-
-    // Переход собирает обе свои картинки и только потом ложится в кадр. Кого не видно, того считаем прозрачным.
-    const joints = new Map<string, { c: Crossing; left: number; in: Tex | null; out: Tex | null }>();
-    for (const l of layers) {
-      const x = isAdjustment(l) ? null : crossingAt(l, tick);
-      if (!x) continue;
-      const j = joints.get(x.c.id);
-      if (j) j.left++;
-      else joints.set(x.c.id, { c: x.c, left: 1, in: null, out: null });
-    }
-    const join = (x: { c: Crossing; role: 'in' | 'out' }, pic: Tex | null) => {
-      const j = joints.get(x.c.id)!;
-      j[x.role] = pic;
-      if (--j.left) return;
-      const p = Math.min(1, Math.max(0, (tick - x.c.start + frameDuration(scene.fps) / 2) / x.c.duration));
-      const out = this.effects.transition(encoder, x.c, { p, seconds: ticksToSeconds(tick - x.c.start), width: W, height: H, map: (x.c.map && this.maps.get(x.c.map)?.view) || null }, j.out, j.in);
-      for (const used of [j.in, j.out]) if (used) this.pool.give(used);
-      comp = this.blend(encoder, comp, out, 'normal', 1);
+    const sheet = (a: number): Tex => {
+      const made = this.pool.take(W, H);
+      encoder.beginRenderPass({ colorAttachments: [{ view: made.view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a } }] }).end();
+      return made;
     };
-
-    /** Сколько места уже заняли субтитры у каждого края: вторая дорожка встаёт рядом, а не поверх. */
-    const docked = { top: 0, center: 0, bottom: 0 };
-    for (const layer of layers) {
-      const t = tick - layer.start;
-      const crossed = crossingAt(layer, tick);
-      const cross = crossed && !isAdjustment(layer) ? crossed : null;
-      const look = layer.look;
-      let opacity = look ? valueAt(look.opacity, t) : layer.opacity;
-      if (opacity <= 0) { if (cross) join(cross, null); continue; }
-      // У слоя коррекции своей картинки нет: переход плавно включает и выключает его действие.
-      if (crossed && !cross) { const p = (tick - crossed.c.start + frameDuration(scene.fps) / 2) / crossed.c.duration; opacity *= crossed.role === 'in' ? p : 1 - p; }
-      const live = look?.effects.filter((e) => effectDef(e.type) && amountAt(e, t) > 0) ?? [];
-      const owned = new Set(look?.effects.flatMap((e) => e.maskIds));
-      const cut = look?.masks.filter((m) => !owned.has(m.id)) ?? [];
-      const base = { encoder, t, seconds: ticksToSeconds(t), frame: tickToFrame(t, scene.fps), masks: look?.masks ?? [] };
-
-      if (isAdjustment(layer)) {
-        if (!live.length) continue;
-        // Слой коррекции: копия того, что ниже, проходит эффекты и ложится сверху.
-        const c: EffectContext = { ...base, history: () => null, inverse: this.boxInverse(W, H, w, h), clipAspect: w / h };
-        let pic = this.pool.take(W, H);
-        encoder.copyTextureToTexture({ texture: comp.texture }, { texture: pic.texture }, [W, H]);
-        for (const e of live) pic = this.effects.apply(e, pic, c);
-        if (cut.length) pic = this.swap(pic, this.effects.masked(pic, pic, cut, 1, true, c));
-        comp = this.blend(encoder, comp, pic, look!.blend, opacity);
-        continue;
-      }
-
-      if (layer.art) {
-        this.drawArt(encoder, layer, { t, tick, opacity, scene, zoom, W, H, w, h, live, cut, base, docked, comp, cross: !!cross }, (next) => { comp = next; }, (pic) => { if (cross) join(cross, pic); });
-        continue;
-      }
-
-      const sample = samples.get(layer.id);
-      if (!sample) { if (cross) join(cross, null); continue; }
+    /** Кадр силуэта в обычную текстуру: из видео напрямую шейдер эффекта читать не умеет. */
+    const silhouette = (layer: Layer): GPUTextureView | undefined => {
+      const sample = samples.get(matteId(layer.id));
+      if (!sample) return undefined;
       const frame = sample.toVideoFrame();
       frames.push(frame);
-      const [kind, image] = this.importFrame(layer.id, frame);
-      const [sw, sh] = [sample.displayWidth, sample.displayHeight];
-      const g = geometry(layer, t, scene, sw, sh);
-      const source: LayerNumbers = {
-        rotation: sample.rotation / 90, opacity: 1, color: [layer.color.exposure, layer.color.contrast, layer.color.saturation, layer.color.temperature],
-        crop: g.crop, feather: g.feather, aspect: g.width / g.height, sourceWidth: frame.displayWidth, sourceHeight: frame.displayHeight, fix: this.fixes[sourceOfSpan(layer)],
-      };
-      const mix = mixes.get(layer.id);
-      const blend = look?.blend ?? 'normal';
-
-      // Простой клип рисуется сразу в кадр, без лишних текстур.
-      if (!live.length && !cut.length && blend === 'normal' && !cross && !mix) {
-        place(comp, kind, image, g.place, { ...source, opacity }, true);
-        continue;
-      }
-
-      // Клип в своих координатах: кадр, эффекты, маски.
-      const px = zoom * 2 ** Math.min(2, Math.max(-1, Math.ceil(Math.log2(Math.max(g.scale, 0.001)) - 0.01)));
-      const k = Math.min(px, Math.max(zoom, sw / g.width), 4096 / g.width, 4096 / g.height);
-      const [cw, ch] = [Math.max(1, Math.round(g.width * k)), Math.max(1, Math.round(g.height * k))];
-      let pic = this.pool.take(cw, ch);
-      {
-        const shot = (from: [SourceKind, GPUTextureView | GPUExternalTexture], share: number, load: boolean) => {
-        const u = this.uniforms.take(LAYER_FLOATS);
-        setFix(u.data, source.fix);
-        u.data.set([2, 0, 0, -2, -1, 1, source.rotation, share, ...source.color, ...source.crop, source.feather, source.aspect, 1 / source.sourceWidth, 1 / source.sourceHeight]);
-        const pass = encoder.beginRenderPass({ colorAttachments: [{ view: pic.view, loadOp: load ? 'load' : 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
-        this.drawQuad(pass, ...from, { buffer: this.uniforms.buffer, offset: u.offset, size: LAYER_FLOATS * 4 }, isPlain(u.data, cw, ch));
-        pass.end();
-        };
-        shot([kind, image], 1, false);
-        if (mix && mix.weight > 0.004) {
-          const next = mix.sample.toVideoFrame();
-          frames.push(next);
-          shot(this.importFrame(`${layer.id}/next`, next), mix.weight, true);
+      const [mw, mh] = [sample.displayWidth, sample.displayHeight];
+      const pic = this.pool.take(mw, mh);
+      const u = this.uniforms.take(LAYER_FLOATS);
+      u.data.set([2, 0, 0, -2, -1, 1, sample.rotation / 90, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, mw / mh, 1 / frame.displayWidth, 1 / frame.displayHeight]);
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: pic.view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
+      this.drawQuad(pass, ...this.importFrame(matteId(layer.id), frame), { buffer: this.uniforms.buffer, offset: u.offset, size: LAYER_FLOATS * 4 }, isPlain(u.data, mw, mh));
+      pass.end();
+      return pic.view;
+    };
+    // Дорожки, которые сейчас служат формой другим, сами в кадр не попадают.
+    const pictures = layers.filter((l) => !l.helper);
+    const shapes = new Set(pictures.flatMap((l) => l.look?.matte?.lane ?? []));
+    const forms = new Map<number, Tex>();
+    /** Собирает слои поверх from. depth: форма может сама иметь форму, но по кругу не ходим. */
+    const stack = (layers: readonly Layer[], from: Tex, depth = 0): Tex => {
+      let comp = from;
+      const shaped = (pic: Tex, by: NonNullable<Look['matte']>): Tex => {
+        let form = forms.get(by.lane);
+        if (!form) {
+          form = depth > 3 ? sheet(0) : stack(pictures.filter((l) => l.lane === by.lane), sheet(0), depth + 1);
+          forms.set(by.lane, form);
         }
-      }
-      const past = this.past.get(layer.id);
-      const clip: EffectContext = { ...base, history: (b) => past?.frames.get(tick - b * frameDuration(scene.fps))?.view ?? null, inverse: EffectRunner.identity, clipAspect: g.width / g.height };
-      const inFrame = (e: Effect) => effectDef(e.type)!.space === 'frame';
-      for (const e of live) if (!inFrame(e)) pic = this.effects.apply(e, pic, clip);
-      if (cut.length) pic = this.swap(pic, this.effects.masked(pic, pic, cut, 1, true, clip));
+        return this.swap(pic, this.effects.matted(pic, form, by.by, by.inverted, encoder));
+      };
 
-      const after = live.filter(inFrame);
-      const wrap = Math.max(0, ...live.filter((e) => e.type === 'chromaKey').map((e) => (paramAt(e, 'wrap', t) as number) * 0.01 * amountAt(e, t)));
-      const done: LayerNumbers = { ...source, rotation: 0, color: [0, 1, 1, 0], crop: [0, 0, 0, 0], sourceWidth: cw, sourceHeight: ch, opacity: 1 };
-      if (!after.length && !wrap && blend === 'normal' && !cross) {
-        place(comp, 'linear', pic.view, g.place, { ...done, opacity }, true);
-        continue;
+      // Переход собирает обе свои картинки и только потом ложится в кадр. Кого не видно, того считаем прозрачным.
+      const joints = new Map<string, { c: Crossing; left: number; in: Tex | null; out: Tex | null }>();
+      for (const l of layers) {
+        const x = isAdjustment(l) ? null : crossingAt(l, tick);
+        if (!x) continue;
+        const j = joints.get(x.c.id);
+        if (j) j.left++;
+        else joints.set(x.c.id, { c: x.c, left: 1, in: null, out: null });
       }
-      let full = this.pool.take(W, H);
-      place(full, 'linear', pic.view, g.place, done, false);
-      this.pool.give(pic);
-      const c: EffectContext = { ...clip, inverse: inverseOf(g.place, scene, W, H, zoom) };
-      for (const e of after) full = this.effects.apply(e, full, c);
-      if (wrap) full = this.swap(full, this.effects.wrap(full, comp, wrap, encoder));
-      if (cross) {
-        if (opacity < 1) { const thin = this.pool.take(W, H); encoder.beginRenderPass({ colorAttachments: [{ view: thin.view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] }).end(); full = this.blend(encoder, thin, full, 'normal', opacity); }
-        join(cross, full);
-        continue;
+      const join = (x: { c: Crossing; role: 'in' | 'out' }, pic: Tex | null) => {
+        const j = joints.get(x.c.id)!;
+        j[x.role] = pic;
+        if (--j.left) return;
+        const p = Math.min(1, Math.max(0, (tick - x.c.start + frameDuration(scene.fps) / 2) / x.c.duration));
+        const out = this.effects.transition(encoder, x.c, { p, seconds: ticksToSeconds(tick - x.c.start), width: W, height: H, map: (x.c.map && this.maps.get(x.c.map)?.view) || null }, j.out, j.in);
+        for (const used of [j.in, j.out]) if (used) this.pool.give(used);
+        comp = this.blend(encoder, comp, out, 'normal', 1);
+      };
+
+      /** Сколько места уже заняли субтитры у каждого края: вторая дорожка встаёт рядом, а не поверх. */
+      const docked = { top: 0, center: 0, bottom: 0 };
+      for (const layer of layers) {
+        const t = tick - layer.start;
+        const crossed = crossingAt(layer, tick);
+        const cross = crossed && !isAdjustment(layer) ? crossed : null;
+        const look = layer.look;
+        let opacity = look ? valueAt(look.opacity, t) : layer.opacity;
+        if (opacity <= 0) { if (cross) join(cross, null); continue; }
+        // У слоя коррекции своей картинки нет: переход плавно включает и выключает его действие.
+        if (crossed && !cross) { const p = (tick - crossed.c.start + frameDuration(scene.fps) / 2) / crossed.c.duration; opacity *= crossed.role === 'in' ? p : 1 - p; }
+        const live = look?.effects.filter((e) => effectDef(e.type) && amountAt(e, t) > 0) ?? [];
+        const owned = new Set(look?.effects.flatMap((e) => e.maskIds));
+        const cut = look?.masks.filter((m) => !owned.has(m.id)) ?? [];
+        const matte = look?.matte;
+        if (matte && !isAdjustment(layer)) {
+          // Клип рисуем отдельно, режем по форме и только потом кладём в кадр.
+          const { matte: _by, ...own } = look!;
+          const { cross: _joint, ...alone } = layer;
+          const pic = shaped(stack([{ ...alone, look: { ...own, blend: 'normal', opacity: { value: cross ? opacity : 1 } } }], sheet(0), depth), matte);
+          if (cross) join(cross, pic);
+          else comp = this.blend(encoder, comp, pic, look!.blend, opacity);
+          continue;
+        }
+        const base = { encoder, t, seconds: ticksToSeconds(t), frame: tickToFrame(t, scene.fps), masks: look?.masks ?? [] };
+
+        if (isAdjustment(layer)) {
+          if (!live.length) continue;
+          // Слой коррекции: копия того, что ниже, проходит эффекты и ложится сверху.
+          const c: EffectContext = { ...base, history: () => null, inverse: this.boxInverse(W, H, w, h), clipAspect: w / h };
+          let pic = this.pool.take(W, H);
+          encoder.copyTextureToTexture({ texture: comp.texture }, { texture: pic.texture }, [W, H]);
+          for (const e of live) pic = this.effects.apply(e, pic, c);
+          if (cut.length) pic = this.swap(pic, this.effects.masked(pic, pic, cut, 1, true, c));
+          if (matte) pic = shaped(pic, matte);
+          comp = this.blend(encoder, comp, pic, look!.blend, opacity);
+          continue;
+        }
+
+        if (layer.art) {
+          this.drawArt(encoder, layer, { t, tick, opacity, scene, zoom, W, H, w, h, live, cut, base, docked, comp, cross: !!cross }, (next) => { comp = next; }, (pic) => { if (cross) join(cross, pic); });
+          continue;
+        }
+
+        const sample = samples.get(layer.id);
+        if (!sample) { if (cross) join(cross, null); continue; }
+        const frame = sample.toVideoFrame();
+        frames.push(frame);
+        const [kind, image] = this.importFrame(layer.id, frame);
+        const [sw, sh] = [sample.displayWidth, sample.displayHeight];
+        const g = geometry(layer, t, scene, sw, sh);
+        const source: LayerNumbers = {
+          rotation: sample.rotation / 90, opacity: 1, color: [layer.color.exposure, layer.color.contrast, layer.color.saturation, layer.color.temperature],
+          crop: g.crop, feather: g.feather, aspect: g.width / g.height, sourceWidth: frame.displayWidth, sourceHeight: frame.displayHeight, fix: this.fixes[sourceOfSpan(layer)],
+        };
+        const mix = mixes.get(layer.id);
+        const blend = look?.blend ?? 'normal';
+
+        // Простой клип рисуется сразу в кадр, без лишних текстур.
+        if (!live.length && !cut.length && blend === 'normal' && !cross && !mix) {
+          place(comp, kind, image, g.place, { ...source, opacity }, true);
+          continue;
+        }
+
+        // Клип в своих координатах: кадр, эффекты, маски.
+        const px = zoom * 2 ** Math.min(2, Math.max(-1, Math.ceil(Math.log2(Math.max(g.scale, 0.001)) - 0.01)));
+        const k = Math.min(px, Math.max(zoom, sw / g.width), 4096 / g.width, 4096 / g.height);
+        const [cw, ch] = [Math.max(1, Math.round(g.width * k)), Math.max(1, Math.round(g.height * k))];
+        let pic = this.pool.take(cw, ch);
+        {
+          const shot = (from: [SourceKind, GPUTextureView | GPUExternalTexture], share: number, load: boolean) => {
+          const u = this.uniforms.take(LAYER_FLOATS);
+          setFix(u.data, source.fix);
+          u.data.set([2, 0, 0, -2, -1, 1, source.rotation, share, ...source.color, ...source.crop, source.feather, source.aspect, 1 / source.sourceWidth, 1 / source.sourceHeight]);
+          const pass = encoder.beginRenderPass({ colorAttachments: [{ view: pic.view, loadOp: load ? 'load' : 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
+          this.drawQuad(pass, ...from, { buffer: this.uniforms.buffer, offset: u.offset, size: LAYER_FLOATS * 4 }, isPlain(u.data, cw, ch));
+          pass.end();
+          };
+          shot([kind, image], 1, false);
+          if (mix && mix.weight > 0.004) {
+            const next = mix.sample.toVideoFrame();
+            frames.push(next);
+            shot(this.importFrame(`${layer.id}/next`, next), mix.weight, true);
+          }
+        }
+        const past = this.past.get(layer.id);
+        const clip: EffectContext = { ...base, history: (b) => past?.frames.get(tick - b * frameDuration(scene.fps))?.view ?? null, inverse: EffectRunner.identity, clipAspect: g.width / g.height, matte: live.some((e) => e.type === 'removeBackground') ? silhouette(layer) : undefined };
+        const inFrame = (e: Effect) => effectDef(e.type)!.space === 'frame';
+        for (const e of live) if (!inFrame(e)) pic = this.effects.apply(e, pic, clip);
+        if (cut.length) pic = this.swap(pic, this.effects.masked(pic, pic, cut, 1, true, clip));
+
+        const after = live.filter(inFrame);
+        const wrap = Math.max(0, ...live.filter((e) => e.type === 'chromaKey').map((e) => (paramAt(e, 'wrap', t) as number) * 0.01 * amountAt(e, t)));
+        const done: LayerNumbers = { ...source, rotation: 0, color: [0, 1, 1, 0], crop: [0, 0, 0, 0], sourceWidth: cw, sourceHeight: ch, opacity: 1 };
+        if (!after.length && !wrap && blend === 'normal' && !cross) {
+          place(comp, 'linear', pic.view, g.place, { ...done, opacity }, true);
+          continue;
+        }
+        let full = this.pool.take(W, H);
+        place(full, 'linear', pic.view, g.place, done, false);
+        this.pool.give(pic);
+        const c: EffectContext = { ...clip, inverse: inverseOf(g.place, scene, W, H, zoom) };
+        for (const e of after) full = this.effects.apply(e, full, c);
+        if (wrap) full = this.swap(full, this.effects.wrap(full, comp, wrap, encoder));
+        if (cross) {
+          if (opacity < 1) { const thin = this.pool.take(W, H); encoder.beginRenderPass({ colorAttachments: [{ view: thin.view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] }).end(); full = this.blend(encoder, thin, full, 'normal', opacity); }
+          join(cross, full);
+          continue;
+        }
+        comp = this.blend(encoder, comp, full, blend, opacity);
       }
-      comp = this.blend(encoder, comp, full, blend, opacity);
-    }
+      return comp;
+    };
+    const comp = stack(pictures.filter((l) => !l.veiled && !shapes.has(l.lane ?? -1)), sheet(this.alpha ? 0 : 1));
 
     const output = encoder.beginRenderPass({
       colorAttachments: [{ view: (this.readback?.texture ?? this.context.getCurrentTexture()).createView(), loadOp: 'clear', storeOp: 'store' }],

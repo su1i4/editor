@@ -1,5 +1,5 @@
 import { EXPORT_FORMATS, type Asset, type ResolvedExport, type Sequence, type Tick } from '@editor/schema';
-import { audioOf, hasSource, inputCanDecode, isAdjustment, missingFonts, sourceOfSpan, type FontBytes, type Luts, type Scene, type SourceSpec } from '@editor/engine';
+import { audioOf, hasSource, inputCanDecode, isAdjustment, matteId, missingFonts, sourceOfSpan, type FontBytes, type Luts, type Scene, type SourceSpec } from '@editor/engine';
 import { emptySpans, type Range } from './ranges.mjs';
 
 /** stop: с этим ролик не выйдет. warn: выйдет, но стоит посмотреть. */
@@ -19,9 +19,11 @@ export function quickChecks(scene: Scene, ranges: Range[], s: ResolvedExport, se
   }
   if (picture) {
     if (!s.alpha) {
-      const gaps = ranges.flatMap((r) => emptySpans(scene.layers.filter((l) => !isAdjustment(l)), r.from, r.to));
+      const gaps = ranges.flatMap((r) => emptySpans(scene.layers.filter((l) => !isAdjustment(l) && !l.helper && !l.veiled), r.from, r.to));
       if (gaps.length) out.push({ key: 'gaps', level: 'warn', values: { count: gaps.length }, at: gaps[0]!.from });
     }
+    const raw = scene.layers.find((l) => !l.helper && inside(l) && l.look?.effects.some((e) => e.type === 'removeBackground') && !scene.layers.some((h) => h.helper && h.id === matteId(l.id)));
+    if (raw) out.push({ key: 'personMissing', level: 'warn', at: raw.start });
     if (s.width * s.height > seq.width * seq.height * 1.02) out.push({ key: 'upscale', level: 'warn', values: { width: seq.width, height: seq.height } });
     if (Math.abs(s.width / s.height / (seq.width / seq.height) - 1) > 0.01) out.push({ key: s.fit === 'fit' ? 'bars' : 'crop', level: 'warn' });
   }

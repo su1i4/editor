@@ -384,7 +384,7 @@ test('каждый эффект добавляется, все его парам
     b.run(t.addEffect, { ids: [id], type });
     const e = item().effects.at(-1);
     for (const [name, p] of Object.entries(EFFECTS[type].params)) {
-      const v = { number: p.max, color: '#ABCDEF', point: { x: 1, y: 0 }, bool: true, choice: p.options?.at(-1), lut: 'lut-1', curve: [{ x: 1, y: 1 }, { x: 0, y: 0.5 }] }[p.type];
+      const v = { number: p.max, color: '#ABCDEF', point: { x: 1, y: 0 }, bool: true, choice: p.options?.at(-1), lut: 'lut-1', image: 'long', curve: [{ x: 1, y: 1 }, { x: 0, y: 0.5 }] }[p.type];
       b.run(t.setProperty, { ids: [id], path: ['effects', e.id, 'params', name], value: v, at: 0 });
       b.fails(t.setProperty, { ids: [id], path: ['effects', e.id, 'params', name], value: null, at: 0 }, 'NOTHING');
     }
@@ -588,4 +588,57 @@ test('версии грейда и галерея: цвет переключае
   b.run(t.addEffect, { ids: [other], type: 'bw' }).run(t.applyGrade, { ids: [other], ...grade });
   assert.deepEqual(b.doc.sequences[b.id].items[other].effects.map((e) => e.type), ['sepia']);
   b.fails(t.applyGrade, { ids: [other], effects: own().effects }, 'NOTHING');
+});
+
+test('маска пером, трекинг, правка на середине, точки, форма с другой дорожки', () => {
+  const b = setup().av(0, 'long', 0, 100);
+  const id = b.at(b.V1, 0);
+  const own = (x = id) => b.doc.sequences[b.id].items[x];
+  const nodes = [{ x: 0.1, y: 0.1 }, { x: 0.4, y: 0.1, out: { x: 0.1, y: 0 } }, { x: 0.3, y: 0.5 }];
+  b.run(t.addMask, { itemId: id, effectId: null, kind: 'path', nodes }).run(t.addMask, { itemId: id, effectId: null, kind: 'path' }).run(t.addMask, { itemId: id, effectId: null, kind: 'ellipse' });
+  const [pen, , oval] = own().masks.map((m) => m.id);
+  assert.deepEqual(own().masks[0].params.path.value, nodes);
+  assert.equal(own().masks[1].params.path.value.length, 4);
+  b.fails(t.addMask, { itemId: id, effectId: null, kind: 'path', nodes: nodes.slice(0, 2) }, 'NOTHING');
+  b.fails(t.setProperty, { ids: [id], path: ['masks', pen, 'params', 'path'], value: 5, at: 0 }, 'NOTHING');
+  // Порядок.
+  b.run(t.moveMask, { itemId: id, maskId: oval, before: pen });
+  assert.deepEqual(own().masks.map((m) => m.kind), ['ellipse', 'path', 'path']);
+  b.run(t.moveMask, { itemId: id, maskId: oval, before: null });
+  assert.deepEqual(own().masks.map((m) => m.kind), ['path', 'path', 'ellipse']);
+  // Ручки точек тоже перетекают между ключами.
+  const bent = nodes.map((n) => ({ ...n, x: n.x + 0.2, ...(n.out ? { out: { x: 0.3, y: 0.2 } } : {}) }));
+  b.run(t.setKeys, { itemId: id, path: ['masks', pen, 'params', 'path'], keys: [{ t: 0, v: nodes, interp: 'linear' }, { t: 10 * F, v: bent, interp: 'linear' }] });
+  const half = valueAt(own().masks[0].params.path, 5 * F);
+  assert.ok(Math.abs(half[1].out.x - 0.2) < 1e-9 && Math.abs(half[1].out.y - 0.1) < 1e-9 && Math.abs(half[0].x - 0.2) < 1e-9);
+  // Трекинг.
+  const at = (d) => [d, 0, 1 + d, 0, 1 + d, 1, d, 1];
+  const track = { mode: 'similarity', box: [0, 0, 1, 1], quad: { value: at(0), keys: [{ t: 0, v: at(0), interp: 'linear' }, { t: 50 * F, v: at(0.5), interp: 'linear' }, { t: 99 * F, v: at(0.99), interp: 'linear' }] } };
+  b.run(t.setMaskTrack, { itemId: id, maskId: oval, track });
+  assert.ok(!t.keyTimes(own()).includes(50 * F), 'по ключам трекинга не ходят');
+  // Правка на кадре 20: раньше маска прежняя, дальше новая.
+  b.run(t.correctMask, { itemId: id, maskId: oval, values: { width: 0.8 }, at: 20 * F });
+  const width = () => own().masks[2].params.width;
+  assert.deepEqual([valueAt(width(), 19 * F), valueAt(width(), 20 * F), valueAt(width(), 80 * F)], [0.5, 0.8, 0.8]);
+  b.run(t.correctMask, { itemId: id, maskId: oval, values: { width: 0.9 }, at: 20 * F });
+  assert.equal(width().keys.length, 2);
+  // Точки едут вместе с клипом при разрезании.
+  b.run(t.putTracker, { itemId: id, tracker: { id: 'p', name: 'Точка', points: { value: [0, 0], keys: [{ t: 0, v: [0, 0], interp: 'linear' }, { t: 80 * F, v: [0.8, 0.4], interp: 'linear' }] } } });
+  b.run(t.setMatte, { itemId: id, matte: { trackId: b.V2, by: 'luma', inverted: true } });
+  b.fails(t.setMatte, { itemId: id, matte: { trackId: b.V1, by: 'luma', inverted: true } }, 'NOT_FOUND');
+  b.fails(t.setMatte, { itemId: id, matte: { trackId: b.A1, by: 'luma', inverted: true } }, 'NOT_FOUND');
+  b.run(t.splitItems, { ids: [id], at: 40 * F });
+  const right = b.at(b.V1, 1);
+  assert.ok(Math.abs(valueAt(own(right).trackers[0].points, 10 * F)[0] - 0.5) < 1e-9);
+  assert.ok(Math.abs(valueAt(own(right).masks[2].track.quad, 10 * F)[0] - 0.5) < 1e-9);
+  assert.equal(own(right).matte.trackId, b.V2);
+  assert.deepEqual(checkInvariants(b.doc), []);
+  assert.ok(projectDocSchema.safeParse(b.doc).success);
+  const corner = (x, y) => [{ t: 0, v: { x, y }, interp: 'linear' }, { t: 10 * F, v: { x: x + 0.1, y }, interp: 'linear' }];
+  b.run(t.pinCorners, { itemId: right, corners: { topLeft: corner(0.1, 0.1), topRight: corner(0.6, 0.1), bottomRight: corner(0.6, 0.7), bottomLeft: corner(0.1, 0.7) } });
+  b.run(t.pinCorners, { itemId: right, corners: { topLeft: corner(0.2, 0.1), topRight: corner(0.6, 0.1), bottomRight: corner(0.6, 0.7), bottomLeft: corner(0.1, 0.7) } });
+  const pins = own(right).effects.filter((e) => e.type === 'cornerPin');
+  assert.deepEqual([pins.length, pins[0].params.topLeft.keys.length, pins[0].params.topLeft.value.x, own(right).motion.fit], [1, 2, 0.2, 'stretch']);
+  b.run(t.setMatte, { itemId: id, matte: null }).run(t.removeTracker, { itemId: id, trackerId: 'p' }).run(t.setMaskTrack, { itemId: id, maskId: oval, track: null });
+  assert.ok(!own().matte && !own().trackers && !own().masks[2].track);
 });

@@ -13,8 +13,8 @@ import { CPU, publicEnv } from '../src/browser.js';
 /** Как в движке: титр, фигура или субтитр. */
 export type Art = { text?: TextBlock; shape?: Shape; graphic: Graphic; dock?: { side: 'top' | 'center' | 'bottom'; margin: number } };
 export type Picture = { width: number; height: number; data: string };
-export type LookIn = Partial<Pick<Item, 'opacity' | 'blend' | 'effects' | 'masks'>> & { motion?: Partial<Item['motion']>; kind?: 'media' | 'adjustment' | 'graphic' };
-export type LayerIn = { look: LookIn; art?: Art; duration?: number; role?: 'in' | 'out'; next?: { picture: Picture; weight: number }; fix?: number[]; picture?: Picture; past?: Record<number, Picture> };
+export type LookIn = Partial<Pick<Item, 'opacity' | 'blend' | 'effects' | 'masks'>> & { motion?: Partial<Item['motion']>; kind?: 'media' | 'adjustment' | 'graphic'; /** Номер слоя, который задаёт форму. */ matte?: { lane: number; by: 'alpha' | 'luma'; inverted: boolean } };
+export type LayerIn = { look: LookIn; art?: Art; duration?: number; role?: 'in' | 'out'; next?: { picture: Picture; weight: number }; fix?: number[]; picture?: Picture; silhouette?: Picture; veiled?: boolean; past?: Record<number, Picture> };
 export const [W, H] = [480, 270];
 let browser: Browser;
 let page: Page;

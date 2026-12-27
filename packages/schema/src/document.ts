@@ -37,6 +37,10 @@ export const BLEND_MODES = [
   'hue', 'saturation', 'color', 'luminosity',
 ] as const;
 
+/** Что повторяет маска: место; ещё масштаб и поворот; ещё перспективу. */
+export const TRACK_MODES = ['position', 'similarity', 'perspective'] as const;
+export type TrackMode = (typeof TRACK_MODES)[number];
+
 export const motionSchema = z.object({
   /** Доли кадра: 0.5, 0.5 = середина. Не зависят от разрешения секвенции. */
   x: num,
@@ -72,7 +76,15 @@ export const maskSchema = z.object({
   feather: num,
   expansion: num,
   params: z.record(z.string(), animatable(z.unknown())),
+  /**
+   * Трекинг (MK-05): маска нарисована на одном кадре, а quad говорит, куда на каждом кадре уехали углы box.
+   * Числа в долях клипа, углы по часовой от левого верхнего.
+   */
+  track: z.object({ mode: z.enum(TRACK_MODES), box: z.tuple([z.number(), z.number(), z.number(), z.number()]), quad: animatable(z.array(z.number()).length(8)) }).optional(),
 });
+
+/** Точечный трекинг (MK-06): x и y каждой точки подряд, в долях клипа. */
+export const trackerSchema = z.object({ id, name: z.string().max(100), points: animatable(z.array(z.number()).min(2).max(8)) });
 
 /** Цветокоррекция целиком: эффекты группы «Цвет» и маски, которые принадлежат только им. */
 const gradeSchema = z.object({ effects: z.array(effectSchema).max(50), masks: z.array(maskSchema).max(32) });
@@ -104,6 +116,10 @@ export const itemSchema = z.object({
   blend: z.enum(BLEND_MODES),
   effects: z.array(effectSchema),
   masks: z.array(maskSchema),
+  /** Найденные точки, к которым привязывают титры, картинки и эффекты. */
+  trackers: z.array(trackerSchema).max(16).optional(),
+  /** Форму клипа задаёт другая дорожка (CL-09). Сама она при этом не видна. */
+  matte: z.object({ trackId: id, by: z.enum(['alpha', 'luma']), inverted: z.boolean() }).optional(),
   audio: z.object({
     gain: num, pan: num, fadeIn: tick, fadeOut: tick,
     fadeInShape: z.enum(FADE_SHAPES).optional(), fadeOutShape: z.enum(FADE_SHAPES).optional(),
@@ -185,6 +201,8 @@ export const mediaRefSchema = z.object({
   duration: tick.optional(),
   /** Дубль записи с микрофона: у дублей одного места общий group (AU-07). head: место в файле, которое звучало на тике at. */
   take: z.object({ group: id, n: z.int().positive(), at: tick, head: tick }).optional(),
+  /** Служебный файл: вырезанный силуэт человека (MK-10). В медиатеке не показан. */
+  matteOf: id.optional(),
   interpretation: z.object({ fps: rational.optional(), colorSpace: z.string().optional() }),
 });
 
@@ -205,6 +223,7 @@ export type Track = z.infer<typeof trackSchema>;
 export type Item = z.infer<typeof itemSchema>;
 export type Effect = z.infer<typeof effectSchema>;
 export type Mask = z.infer<typeof maskSchema>;
+export type Tracker = z.infer<typeof trackerSchema>;
 export type Motion = z.infer<typeof motionSchema>;
 export type Marker = z.infer<typeof markerSchema>;
 export type Transition = z.infer<typeof transitionSchema>;
