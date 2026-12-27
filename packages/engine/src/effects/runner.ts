@@ -3,6 +3,7 @@ import { EXTRA, SHADERS } from './catalog';
 import { HEAD, packParams, paramFunctions, type Pass } from './common';
 import { TexturePool, Uniforms, type Tex } from './gpu';
 import { TRANSITION_HEAD, TRANSITION_SHADERS } from './transitions';
+import { blendShader } from './blend';
 import { MASK_FLOATS, maskShader, packMasks } from './masks';
 
 /** Прошлый кадр клипа или null, если его ещё нет. */
@@ -30,11 +31,29 @@ export const paramAt = (e: Effect, name: string, t: Tick): unknown => {
 };
 export const amountAt = (e: Effect, t: Tick): number => (e.amount ? Math.min(1, Math.max(0, valueAt(e.amount, t))) : 1);
 
+type TransitionKey = keyof typeof TRANSITION_SHADERS;
+/** Переход из новой версии редактора рисуем обычным растворением. */
+const known = (type: string): TransitionKey => (Object.hasOwn(TRANSITION_SHADERS, type) ? type : 'cross') as TransitionKey;
+const transitionShader = (type: TransitionKey, i: number): [string, () => string] =>
+  [`transition/${type}/${i}`, () => `${HEAD}\n${TRANSITION_HEAD}\n${paramFunctions(transitionDef(type)!)}\nfn fx(uv: vec2f) -> vec4f { ${TRANSITION_SHADERS[type][i]} }\n@fragment fn fs(v: VOut) -> @location(0) vec4f { return fx(v.uv); }`];
+/** Перенос света от фона на вырезанного человека. */
+const WRAP = {
+  mix: 'return vec4f(T(uv).rgb, 1.0 - O(uv).a);',
+  x: 'return blur(uv, vec2f(1.0, 0.0), 0.04);',
+  y: 'return blur(uv, vec2f(0.0, 1.0), 0.04);',
+  add: 'let c = O(uv); let w = T(uv); let k = clamp(w.a * 1.6 * u.y, 0.0, 1.0) * c.a; return vec4f(c.rgb * (1.0 - k * 0.5) + w.rgb * k, c.a);',
+} as const;
+const wrapShader = (key: keyof typeof WRAP): [string, () => string] => [`wrap/${key}`, () => `${HEAD}\n@fragment fn fs(v: VOut) -> @location(0) vec4f { let uv = v.uv; ${WRAP[key]} }`];
+
 /** Выполняет эффекты: проход за проходом, из текстуры в текстуру. */
 export class EffectRunner {
   readonly layout: GPUBindGroupLayout;
   private readonly pipelineLayout: GPUPipelineLayout;
   private readonly pipelines = new Map<string, GPURenderPipeline>();
+  /** Ждут сборки заранее: ключ и текст шейдера. */
+  private readonly wanted = new Map<string, () => string>();
+  private readonly building = new Set<string>();
+  private gone = false;
   private readonly curves = new Map<string, GPUTextureView>();
   private readonly luts = new Map<string, { view: GPUTextureView; texture: GPUTexture; lut: Lut; width: number }>();
   private readonly blank: GPUTextureView;
@@ -90,17 +109,55 @@ export class EffectRunner {
     return view;
   }
 
+  private describe(key: string, code: () => string): GPURenderPipelineDescriptor {
+    const module = this.device.createShaderModule({ code: code(), label: key });
+    return { label: key, layout: this.pipelineLayout, vertex: { module }, fragment: { module, targets: [{ format: 'rgba16float' }] } };
+  }
   pipeline(key: string, code: () => string): GPURenderPipeline {
     let p = this.pipelines.get(key);
     if (!p) {
-      const module = this.device.createShaderModule({ code: code(), label: key });
-      p = this.device.createRenderPipeline({ label: key, layout: this.pipelineLayout, vertex: { module }, fragment: { module, targets: [{ format: 'rgba16float' }] } });
-      this.pipelines.set(key, p);
+      this.wanted.delete(key);
+      this.pipelines.set(key, (p = this.device.createRenderPipeline(this.describe(key, code))));
     }
     return p;
   }
+  private static effectShader(type: EffectType, index: number, pass: Pass): [string, () => string] {
+    return [`${type}/${index}`, () => `${HEAD}\n${paramFunctions(effectDef(type)!)}\n${EXTRA[type] ?? ''}\nfn fx(uv: vec2f) -> vec4f { ${pass.code} }\n@fragment fn fs(v: VOut) -> @location(0) vec4f { return fx(v.uv); }`];
+  }
   effectPipeline(type: EffectType, index: number, pass: Pass): GPURenderPipeline {
-    return this.pipeline(`${type}/${index}`, () => `${HEAD}\n${paramFunctions(effectDef(type)!)}\n${EXTRA[type] ?? ''}\nfn fx(uv: vec2f) -> vec4f { ${pass.code} }\n@fragment fn fs(v: VOut) -> @location(0) vec4f { return fx(v.uv); }`);
+    return this.pipeline(...EffectRunner.effectShader(type, index, pass));
+  }
+
+  /**
+   * Собирает шейдеры заранее, в фоне. Сборка занимает десятки миллисекунд, и если начать её
+   * на первом кадре эффекта или перехода, воспроизведение в этом месте запнётся.
+   */
+  warm(o: { effects?: readonly string[]; transition?: string; blend?: boolean }): void {
+    const want = (key: string, code: () => string) => { if (!this.pipelines.has(key) && !this.building.has(key)) this.wanted.set(key, code); };
+    for (const type of (o.effects ?? []) as EffectType[]) {
+      const def = effectDef(type);
+      if (!def || !Object.hasOwn(SHADERS, type)) continue;
+      (def.history ? SHADERS[type].slice(0, 1) : SHADERS[type]).forEach((pass, i) => want(...EffectRunner.effectShader(type, i, pass)));
+      if (type === 'chromaKey') for (const key of Object.keys(WRAP) as (keyof typeof WRAP)[]) want(...wrapShader(key));
+    }
+    if (o.transition) {
+      const type = known(o.transition);
+      TRANSITION_SHADERS[type].forEach((_, i) => want(...transitionShader(type, i)));
+    }
+    if (o.blend) { want('blend', () => blendShader); want('mask', () => maskShader); }
+    this.buildNext();
+  }
+  /** По две за раз: видеокарта в это время ещё и показывает ролик. */
+  private buildNext(): void {
+    while (this.building.size < 2 && this.wanted.size && !this.gone) {
+      const [key, code] = this.wanted.entries().next().value!;
+      this.wanted.delete(key);
+      this.building.add(key);
+      // Не собралось: ошибку покажет обычный путь, когда эффект дойдёт до экрана.
+      this.device.createRenderPipelineAsync(this.describe(key, code))
+        .then((p) => { if (!this.pipelines.has(key)) this.pipelines.set(key, p); }, () => {})
+        .finally(() => { this.building.delete(key); this.buildNext(); });
+    }
   }
 
   /** Один полноэкранный проход. */
@@ -168,17 +225,15 @@ export class EffectRunner {
 
   /** Переход: из двух картинок кадра одну. null вместо картинки: там пусто. */
   transition(encoder: GPUCommandEncoder, tr: { type: string; seed: number; params: Record<string, Animatable> }, o: { p: number; seconds: number; width: number; height: number; map: GPUTextureView | null }, from: Tex | null, to: Tex | null): Tex {
-    // Переход из новой версии редактора рисуем обычным растворением.
-    const type = (Object.hasOwn(TRANSITION_SHADERS, tr.type) ? tr.type : 'cross') as keyof typeof TRANSITION_SHADERS;
+    const type = known(tr.type);
     const def = transitionDef(type)!;
     let last: Tex | null = null;
-    TRANSITION_SHADERS[type].forEach((code, i) => {
+    TRANSITION_SHADERS[type].forEach((_, i) => {
       const u = this.uniforms.take(FLOATS);
       u.data.set([o.width, o.height, o.seconds, 0, tr.seed % 1000, i, o.p, o.map ? 1 : 0, 0, 1, 0, 0]);
       packParams(def, (n) => tr.params[n]?.value, u.data, 12);
       const out = this.pool.take(o.width, o.height);
-      const pipeline = this.pipeline(`transition/${type}/${i}`, () => `${HEAD}\n${TRANSITION_HEAD}\n${paramFunctions(def)}\nfn fx(uv: vec2f) -> vec4f { ${code} }\n@fragment fn fs(v: VOut) -> @location(0) vec4f { return fx(v.uv); }`);
-      this.draw(encoder, pipeline, out, u, from?.view ?? this.blank, to?.view ?? this.blank, last?.view ?? o.map ?? this.blank);
+      this.draw(encoder, this.pipeline(...transitionShader(type, i)), out, u, from?.view ?? this.blank, to?.view ?? this.blank, last?.view ?? o.map ?? this.blank);
       if (last) this.pool.give(last);
       last = out;
     });
@@ -195,24 +250,25 @@ export class EffectRunner {
   }
   /** Перенос света: края вырезанного человека подхватывают свет фона. */
   wrap(fg: Tex, back: Tex, strength: number, encoder: GPUCommandEncoder): Tex {
-    const pass = (key: string, body: string, src: Tex, orig: Tex, x = 0) => {
+    const pass = (key: keyof typeof WRAP, src: Tex, orig: Tex, x = 0) => {
       const u = this.uniforms.take(FLOATS);
       u.data.set([fg.width, fg.height, 0, 0, 0, 0, x, strength]);
       const out = this.pool.take(fg.width, fg.height);
-      this.draw(encoder, this.pipeline(`wrap/${key}`, () => `${HEAD}\n@fragment fn fs(v: VOut) -> @location(0) vec4f { let uv = v.uv; ${body} }`), out, u, src.view, orig.view);
+      this.draw(encoder, this.pipeline(...wrapShader(key)), out, u, src.view, orig.view);
       return out;
     };
     // rgb: размытый фон, a: размытая пустота вокруг человека.
-    const a = pass('mix', 'return vec4f(T(uv).rgb, 1.0 - O(uv).a);', back, fg);
-    const b = pass('x', 'return blur(uv, vec2f(1.0, 0.0), 0.04);', a, a);
-    const d = pass('y', 'return blur(uv, vec2f(0.0, 1.0), 0.04);', b, b);
-    const out = pass('add', 'let c = O(uv); let w = T(uv); let k = clamp(w.a * 1.6 * u.y, 0.0, 1.0) * c.a; return vec4f(c.rgb * (1.0 - k * 0.5) + w.rgb * k, c.a);', d, fg);
+    const a = pass('mix', back, fg);
+    const b = pass('x', a, a);
+    const d = pass('y', b, b);
+    const out = pass('add', d, fg);
     for (const t of [a, b, d]) this.pool.give(t);
     return out;
   }
   static identity = IDENTITY;
 
   destroy(): void {
+    this.gone = true;
     for (const l of this.luts.values()) l.texture.destroy();
   }
 }

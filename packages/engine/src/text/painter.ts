@@ -52,6 +52,7 @@ export class ArtPainter {
   private readonly kept = new Map<string, Kept>();
   private readonly keys = new WeakMap<Art, string>();
   private pipeline: GPURenderPipeline | null = null;
+  private warming = false;
   private trash: GPUBuffer[] = [];
   private frame = 0;
   book: FontBook | null = null;
@@ -96,17 +97,24 @@ export class ArtPainter {
     return k;
   }
 
+  /** Собирает шейдер в фоне, пока титр не дошёл до экрана. */
+  warm(): void {
+    if (this.pipeline || this.warming) return;
+    this.warming = true;
+    // Раскладка у каждой сборки своя, поэтому готовую не подменяем.
+    this.device.createRenderPipelineAsync(this.describe()).then((p) => { this.pipeline ??= p; }, () => {});
+  }
   private pipe(): GPURenderPipeline {
-    if (!this.pipeline) {
-      const module = this.device.createShaderModule({ code: shader });
-      const over: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' };
-      this.pipeline = this.device.createRenderPipeline({
-        layout: 'auto', primitive: { topology: 'triangle-strip' },
-        vertex: { module, buffers: [{ arrayStride: FLOATS * 4, stepMode: 'instance', attributes: [0, 1, 2, 3, 4].map((shaderLocation) => ({ shaderLocation, offset: shaderLocation * 16, format: 'float32x4' as const })) }] },
-        fragment: { module, targets: [{ format: 'rgba16float', blend: { color: over, alpha: over } }] },
-      });
-    }
-    return this.pipeline;
+    return (this.pipeline ??= this.device.createRenderPipeline(this.describe()));
+  }
+  private describe(): GPURenderPipelineDescriptor {
+    const module = this.device.createShaderModule({ code: shader });
+    const over: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' };
+    return {
+      layout: 'auto', primitive: { topology: 'triangle-strip' },
+      vertex: { module, buffers: [{ arrayStride: FLOATS * 4, stepMode: 'instance', attributes: [0, 1, 2, 3, 4].map((shaderLocation) => ({ shaderLocation, offset: shaderLocation * 16, format: 'float32x4' as const })) }] },
+      fragment: { module, targets: [{ format: 'rgba16float', blend: { color: over, alpha: over } }] },
+    };
   }
 
   /** place: из точек кадра от середины блока в координаты прохода. */

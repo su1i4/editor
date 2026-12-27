@@ -426,6 +426,8 @@ async function showFrame(tick: Tick, original: boolean, stillWanted: () => boole
 function setScene(next: Scene) {
   scene = next;
   index = new LayerIndex(next);
+  // Шейдеры собираем до того, как эффект дойдёт до экрана.
+  renderer?.warm(next.layers, currentTick);
   if (playing || !renderer) return;
   const layers = index.at(currentTick);
   const files = layers.filter(hasSource);

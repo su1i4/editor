@@ -89,18 +89,39 @@ export class Renderer {
     });
   }
 
+  private readonly warmed = new WeakSet<Layer>();
+  /** Готовит в фоне всё, чем рисуются эти слои. Первыми те, что впереди плейхеда. */
+  warm(layers: readonly Layer[], from: Tick): void {
+    for (const kind of [this.path, 'linear'] as const) for (const plain of [true, false]) {
+      const key = kind + plain;
+      if (this.layerPipelines.has(key) || this.warming.has(key)) continue;
+      this.warming.add(key);
+      this.device.createRenderPipelineAsync(this.describeLayer(kind, plain)).then((p) => { if (!this.layerPipelines.has(key)) this.layerPipelines.set(key, p); }, () => {});
+    }
+    // Сцена приходит на каждое движение ползунка, а новых слоёв в ней обычно один.
+    const fresh = layers.filter((l) => !this.warmed.has(l));
+    const ahead = (l: Layer) => (l.start + l.duration < from ? Infinity : l.start);
+    for (const l of fresh.map((l) => [ahead(l), l] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, l]) => l)) {
+      this.warmed.add(l);
+      if (l.art) this.art.warm();
+      this.effects.warm({ effects: l.look?.effects.map((e) => e.type) ?? [], blend: true });
+      for (const c of [l.cross?.in, l.cross?.out]) if (c) this.effects.warm({ transition: c.type });
+    }
+  }
+  private readonly warming = new Set<string>();
+
+  private describeLayer(kind: SourceKind, plain: boolean): GPURenderPipelineDescriptor {
+    const module = this.device.createShaderModule({ code: layerShader(kind, plain) });
+    const over: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' };
+    return {
+      layout: 'auto', vertex: { module },
+      fragment: { module, targets: [{ format: 'rgba16float', blend: { color: over, alpha: over } }] },
+      primitive: { topology: 'triangle-strip' },
+    };
+  }
   private layerPipeline(kind: SourceKind, plain: boolean): GPURenderPipeline {
     let p = this.layerPipelines.get(kind + plain);
-    if (!p) {
-      const module = this.device.createShaderModule({ code: layerShader(kind, plain) });
-      const over: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' };
-      p = this.device.createRenderPipeline({
-        layout: 'auto', vertex: { module },
-        fragment: { module, targets: [{ format: 'rgba16float', blend: { color: over, alpha: over } }] },
-        primitive: { topology: 'triangle-strip' },
-      });
-      this.layerPipelines.set(kind + plain, p);
-    }
+    if (!p) this.layerPipelines.set(kind + plain, (p = this.device.createRenderPipeline(this.describeLayer(kind, plain))));
     return p;
   }
 
