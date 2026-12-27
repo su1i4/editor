@@ -65,4 +65,4 @@ jobs:
       - name: Обновление поверх живых данных
         run: ./deploy/staging.sh && ls -la deploy/backups && node deploy/smoke.mjs http://localhost:3100
       - if: failure()
-        run: docker compose -f deploy/docker-compose.staging.yml --env-file deploy/.env.staging ps -a; docker compose -f deploy/docker-compose.staging.yml --env-file deploy/.env.staging logs --tail 80
+        run: docker compose -f deploy/docker-compose.staging.yml --env-file deploy/.env.staging ps -a; docker compose -f deploy/docker-compose.staging.yml --env-file deploy/.env.staging logs --tail 80; docker logs --tail 60 files; df -h /

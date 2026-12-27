@@ -4,7 +4,7 @@ import { EXPORT_FORMATS, frameDuration, ticksToSeconds, type ExportError, type P
 import { openBridge } from './bridge.js';
 import { PageError, RenderPage, type BrowserOptions } from './browser.js';
 import type { Chunk } from './contract.js';
-import { audioArgs, pixelFormat, videoArgs } from './encode.js';
+import { audioArgs, pixelFormat, TAG709, videoArgs } from './encode.js';
 import { run, start, write, type Running } from './process.js';
 
 /** Причина, которую повтор не исправит. */
@@ -61,7 +61,7 @@ export async function render(o: RenderInput): Promise<string> {
       if (current?.chunk !== index) throw new Error('кадр из старого куска');
       current.ffmpeg ??= start('ffmpeg', [
         '-hide_banner', '-v', 'error', '-y', '-f', 'rawvideo', '-pixel_format', format, '-video_size', `${stride / 4}x${s.height}`, '-framerate', fps, '-i', 'pipe:0',
-        '-vf', `crop=${s.width}:${s.height}:0:0,scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=${pixelFormat(s)}`,
+        '-vf', `crop=${s.width}:${s.height}:0:0,scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=${pixelFormat(s)},${TAG709}`,
         ...videoArgs(s), ...(ext === 'mp4' ? ['-video_track_timescale', String(s.fps.num)] : []), piece(chunks[index]!),
       ], signal);
       await write(current.ffmpeg.stdin, data, current.ffmpeg);

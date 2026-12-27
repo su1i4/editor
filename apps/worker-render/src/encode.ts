@@ -36,5 +36,7 @@ export function videoArgs(s: ResolvedExport): string[] {
   }
 }
 
+/** Метка цвета прямо в кадрах: FFmpeg 8 берёт её оттуда, а параметры выхода пропускает. Без неё плееры гадают, и цвет плывёт. */
+export const TAG709 = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
 export const pixelFormat = (s: ResolvedExport) => (s.alpha ? 'yuva420p' : 'yuv420p');
 export const audioArgs = (s: ResolvedExport) => ['-c:a', EXPORT_FORMATS[s.format].audio === 'opus' ? 'libopus' : 'aac', '-b:a', `${s.audioKbps}k`];

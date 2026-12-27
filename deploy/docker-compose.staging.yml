@@ -15,6 +15,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     volumes: ["redis:/data"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 12 }
 
   migrate:
     build: { context: .., dockerfile: apps/api/Dockerfile }
@@ -40,7 +41,7 @@ services:
     restart: unless-stopped
     environment: *api
     ports: ["127.0.0.1:4100:4000"]
-    depends_on: { migrate: { condition: service_completed_successfully } }
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
 
   web:
     build: { context: .., dockerfile: apps/web/Dockerfile }
@@ -63,7 +64,7 @@ services:
     # Сюда временно скачивается исходник, нужен запас по месту.
     volumes: ["work:/tmp"]
     stop_grace_period: 30s
-    depends_on: { migrate: { condition: service_completed_successfully } }
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
 
   # Серверный экспорт. Без видеокарты считает процессор: работает, но медленно.
   worker-render:
@@ -82,7 +83,7 @@ services:
     cpus: ${RENDER_CPUS:-2}
     volumes: ["render:/tmp"]
     stop_grace_period: 30s
-    depends_on: { migrate: { condition: service_completed_successfully } }
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
 volumes:
   db:
   redis:

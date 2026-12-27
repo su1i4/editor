@@ -125,6 +125,8 @@ test('H.264 из двух кусков: каждый кадр на месте, �
     // Ярче 190 красный канал уже упирается в потолок RGB.
     assert.ok(want > 190 || Math.abs(cr - red) <= 6, `кадр ${i}: цвет ${cr}, ждали ${red}`);
   });
+  const tag = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=color_range,color_space,color_transfer,color_primaries', '-of', 'csv=p=0', file]).toString().trim();
+  assert.equal(tag, 'tv,bt709,bt709,bt709', 'метка цвета');
   // Шаг между кадрами ровный и на стыке кусков.
   const pts = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'packet=pts', '-of', 'csv=p=0', file]).toString().trim().split('\n').map((x) => parseInt(x)).sort((a, b) => a - b);
   assert.equal(new Set(pts.slice(1).map((p, i) => p - pts[i]!)).size, 1);

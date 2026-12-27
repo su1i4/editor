@@ -27,6 +27,8 @@ const SPRITE_COLUMNS = 10;
 /** Звук начинается в нуле вместе с картинкой, дыры в записи заполняются тишиной. */
 const AUDIO_SYNC = 'aresample=async=1000:first_pts=0';
 const BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
+/** То же самое прямо в кадрах: FFmpeg 8 берёт метку оттуда, а параметры выхода пропускает. */
+const TAG709 = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
 
 export async function processAsset(o: {
   storage: Storage;
@@ -179,7 +181,7 @@ function proxyArgs(m: Media): string[] {
     ...(v.interlaced ? ['yadif=deint=interlaced'] : []),
     `scale=${w}:${h}:flags=bicubic${v.hdr ? '' : `${v.matrix ? '' : `:in_color_matrix=${guessTag(v)}`}:out_color_matrix=bt709:out_range=tv`}`,
     ...(v.hdr ? [TONEMAP] : []),
-    'setsar=1', 'format=yuv420p',
+    'setsar=1', 'format=yuv420p', TAG709,
   ];
   return [
     '-map', `0:${m.videoIndex}`, '-vf', filters.join(','),
