@@ -180,6 +180,10 @@ const pipelineOf = (r: ExportRequest, count: number) =>
 const frameCount = (r: ExportRequest) => Math.max(1, Math.ceil((r.to - r.from) / frameDuration(r.settings.fps) - 1e-6));
 
 async function exportMedia(r: ExportRequest): Promise<Extract<ExportEvent, { type: 'done' }>> {
+  const timings: Record<string, number> = {};
+  let mark = performance.now();
+  /** Время с прошлой отметки записывается этому этапу. */
+  const lap = (name: string) => { const now = performance.now(); timings[name] = (timings[name] ?? 0) + now - mark; mark = now; };
   const { settings: s } = r;
   const f = EXPORT_FORMATS[s.format];
   const seconds = ticksToSeconds(r.to - r.from);
@@ -215,6 +219,7 @@ async function exportMedia(r: ExportRequest): Promise<Extract<ExportEvent, { typ
       feed = new SoundFeed(audio, r.from, r.to);
     }
     await output.start();
+    lap('open');
 
     const thumbs: Thumb[] = [];
     if (pipeline && video) {
@@ -224,11 +229,15 @@ async function exportMedia(r: ExportRequest): Promise<Extract<ExportEvent, { typ
       for (let i = 0; i < total; i++) {
         // Звук чуть впереди: так пакеты в файле лежат рядом и плееру не надо прыгать.
         if (i % 30 === 0) await feed?.upTo(pipeline.tickOf(i) + 240_000);
+        lap('sound');
         await pipeline.render(i);
+        lap(i ? 'frames' : 'firstFrame');
         const frame = await pipeline.renderer.capture(i * step, step);
+        lap('capture');
         if (checks.has(i)) thumbs.push({ at: i * step, pixels: thumb(frame) });
         await video.add(frame);
         frame.close();
+        lap('encode');
         progress((i + 1) / total);
       }
       pipeline.check();
@@ -241,9 +250,11 @@ async function exportMedia(r: ExportRequest): Promise<Extract<ExportEvent, { typ
     }
     await output.finalize();
     const blob = await sink.done(f.mime);
+    lap('finalize');
     await verify(blob, count, seconds, sound, thumbs);
+    lap('verify');
     await pipeline?.dispose();
-    return { type: 'done', file: blob, capture: pipeline?.capture ?? null, frames: count ?? 0, openFrames: frameLedger.open };
+    return { type: 'done', file: blob, capture: pipeline?.capture ?? null, frames: count ?? 0, openFrames: frameLedger.open, timings };
   } catch (e) {
     await output.cancel().catch(() => {});
     await pipeline?.dispose().catch(() => {});

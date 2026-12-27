@@ -122,8 +122,10 @@ if (MODE === 'long') {
       const d = s.stats.dropped;
       long.samples.push({ at: Math.round(s.at), expected: s.stats.expected, lost: d.decoder + d.gpu + d.thread, dropped: d, driftMs: s.stats.clockErrorMs, openFrames: s.stats.openFrames, memory: memory(browser) });
     }
+    report.clockEvents = await call('clockEvents');
     report.leakedFrames = await call('leaks');
   }));
+  report.export = await part('Экспорт минуты', () => session((call) => call('export', { seconds: Number(process.env.EXPORT ?? 60) })));
   report.long = long;
 } else {
   for (let i = 1; i <= RUNS; i++) {
@@ -181,6 +183,7 @@ function finish(stop = '') {
       ['Перемотка по прокси, p95, мс', 'response.proxy.p95', 0, 'до 100', 100],
       ['Перемотка по оригиналу 4K, p95, мс', 'response.original.p95', 0, 'до 400', 400],
       ['Экспорт 10 минут, минут', 'export.tenMinutes', 1, 'до 5', 5],
+      ['из них: кадры, мс', 'export.timings.frames', 0, '', null], ['захват, мс', 'export.timings.capture', 0, '', null], ['кодировщик, мс', 'export.timings.encode', 0, '', null], ['звук, мс', 'export.timings.sound', 0, '', null],
       ['Память Chrome после замера, МБ', 'memory.total', 0, '', null],
       ['Незакрытые кадры', 'leakedFrames', 0, '0', 0],
     ];
@@ -201,6 +204,9 @@ function finish(stop = '') {
       `Самый большой уход картинки от звука: ${n(z.driftMs)} мс. Память с ${a.at}-й секунды: ${a.memory.total} → ${z.memory.total} МБ (${n((100 * (z.memory.total! - a.memory.total!)) / a.memory.total!)}%). Незакрытых кадров: ${report.leakedFrames}.`, '',
       '| Секунда | Потеряно | Уход, мс | Память, МБ | Кадров открыто |', '|---|---|---|---|---|', ...long.samples.filter((_, i) => i % 3 === 0).map((s) => `| ${s.at} | ${s.lost} | ${n(s.driftMs)} | ${s.memory.total} | ${s.openFrames} |`), '');
   }
+  const ev = report.clockEvents as { at: number }[] | undefined;
+  if (ev) lines.push('## Часы звука', '', `Событий: ${ev.length}`, '', ...ev.slice(0, 40).map((e) => `- \`${JSON.stringify(e)}\``), '');
+  if (report.export) lines.push('## Экспорт минуты', '', `\`${JSON.stringify(report.export)}\``, '');
   const text = lines.join('\n');
   writeFileSync(path.join(outDir, 'bench.md'), text);
   writeFileSync(path.join(outDir, 'bench.json'), JSON.stringify(report, null, 1));

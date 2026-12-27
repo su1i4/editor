@@ -32,7 +32,7 @@ export type ExportMessage =
 export type ExportEvent =
   | { type: 'progress'; value: number }
   | { type: 'sound'; from: Tick; to: Tick }
-  | { type: 'done'; file: Blob; capture: 'canvas' | 'readback' | null; frames: number; openFrames: number }
+  | { type: 'done'; file: Blob; capture: 'canvas' | 'readback' | null; frames: number; openFrames: number; /** Куда ушло время, мс. */ timings?: Record<string, number> }
   | { type: 'measured'; hot: number; at: Tick }
   | { type: 'error'; code: ExportError; message: string };
 export type ExportResult = Extract<ExportEvent, { type: 'done' }>;

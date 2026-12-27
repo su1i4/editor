@@ -24,6 +24,24 @@ async function sources(): Promise<Record<string, SourceSpec>> {
 }
 
 let player: Player;
+type ClockEvent = { at: number; wallMs: number; contextMs: number; stampMs: number; latencyMs: number; wasMs: number; state: string };
+let events: ClockEvent[] = [];
+/** Часы звука раз в 50 мс. Запоминаем места, где они пошли не вровень с настоящим временем или сменилась задержка. */
+function probe() {
+  const { ctx } = player.mixer.clock;
+  const read = () => { const s = ctx.getOutputTimestamp(); return { wall: performance.now(), context: ctx.currentTime * 1000, stamp: s.contextTime! * 1000 - s.performanceTime!, latency: player.mixer.latency * 1000 }; };
+  events = [];
+  let last = read();
+  setInterval(() => {
+    const now = read();
+    const [wall, context, stamp] = [now.wall - last.wall, now.context - last.context, now.stamp - last.stamp];
+    if (events.length < 400 && (Math.abs(context - wall) > 15 || Math.abs(stamp) > 10 || Math.abs(now.latency - last.latency) > 5 || wall > 120)) {
+      const r = (x: number) => Math.round(x * 10) / 10;
+      events.push({ at: r(player.position() / S), wallMs: r(wall), contextMs: r(context), stampMs: r(stamp), latencyMs: r(now.latency), wasMs: r(last.latency), state: ctx.state });
+    }
+    last = now;
+  }, 50);
+}
 let failure = '';
 const open = async () => {
   const specs = await sources();
@@ -140,15 +158,18 @@ const bench = {
   },
   async export(o: { seconds: number }) {
     const specs = await open();
-    const scene = use(makeProject('main'));
+    const scene = use(makeProject('main', Math.ceil(o.seconds / BLOCK)));
     // Отрезок с переходом внутри.
-    const from = Math.round(10 - o.seconds / 2) * S;
+    const from = o.seconds >= BLOCK ? 0 : Math.round(10 - o.seconds / 2) * S;
     const t0 = performance.now();
     const r = await startExport({ scene, sources: specs, from, to: from + o.seconds * S, settings: resolveExport(defaultExport({ format: 'h264' }), scene), forceCopy: false, allowProxy: false, fonts: { 'g:golostext/0': await (await fetch('/font.ttf')).arrayBuffer() }, fileName: `bench-${Date.now()}.mp4` }).done;
     const seconds = (performance.now() - t0) / 1000;
     // Готовый файл уходит в отчёт: по нему видно, что картинка настоящая, а не чёрная.
     await fetch('/save/export.mp4', { method: 'POST', body: r.file });
-    return { speed: o.seconds / seconds, tenMinutes: 10 / (o.seconds / seconds), capture: r.capture, frames: r.frames, openFrames: r.openFrames, size: r.file.size };
+    const t = r.timings ?? {};
+    // Открытие файлов и проверка идут один раз, поэтому на 10 минут их не умножаем.
+    const once = (t.open ?? 0) + (t.firstFrame ?? 0) + (t.verify ?? 0) + (t.finalize ?? 0);
+    return { timings: t, speed: o.seconds / seconds, tenMinutes: (once + ((seconds * 1000 - once) * 600) / o.seconds) / 60_000, capture: r.capture, frames: r.frames, openFrames: r.openFrames, size: r.file.size };
   },
   /** Долгая игра. Состояние забирает запускающий код, он же меряет память процессов. */
   async longStart(o: { seconds: number }) {
@@ -157,7 +178,9 @@ const bench = {
     player.setUseProxy(true);
     await player.seek(0, false);
     await player.play(0);
+    probe();
   },
+  clockEvents: () => events,
   longState: () => ({ at: player.position() / S, playing: player.playing, stats: player.lastStats, failure }),
   async leaks() { return player.flush(); },
 };

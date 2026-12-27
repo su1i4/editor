@@ -7,7 +7,7 @@ on:
     inputs:
       mode: { description: 'quick: все показатели. long: долгая игра, память и рассинхрон', type: choice, options: [quick, long], default: quick }
       runs: { description: 'Сколько раз повторить (quick)', default: '3' }
-      minutes: { description: 'Сколько минут играть (long)', default: '5' }
+      minutes: { description: 'Сколько минут играть (long)', default: '8' }
 permissions: { contents: read }
 concurrency: { group: bench, cancel-in-progress: false }
 jobs:
@@ -46,7 +46,7 @@ jobs:
         env:
           MODE: ${{ inputs.mode || (github.ref_name == 'bench/long' && 'long' || 'quick') }}
           RUNS: ${{ inputs.runs || '3' }}
-          MINUTES: ${{ inputs.minutes || '5' }}
+          MINUTES: ${{ inputs.minutes || '8' }}
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: report, path: out, retention-days: 30 }
