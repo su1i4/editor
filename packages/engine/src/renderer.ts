@@ -8,7 +8,7 @@ import { Scopes, type ScopeKind } from './scopes';
 import { artSize } from './text';
 import type { FontBook } from './text/fonts';
 import { ArtPainter, type Matrix } from './text/painter';
-import { isPlain, LAYER_FLOATS, layerShader, outputShader, type SourceKind } from './shaders';
+import { isPlain, LAYER_FLOATS, layerShader, outputShader, type ViewMode, type SourceKind } from './shaders';
 
 export type AdapterSummary = { vendor: string; architecture: string; description: string };
 export type FrameScene = { width: number; height: number; fps: Rational };
@@ -81,12 +81,16 @@ export class Renderer {
 
     this.art = new ArtPainter(device, this.sampler);
 
-    const outModule = device.createShaderModule({ code: outputShader(alpha) });
-    this.outputPipeline = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: { module: outModule },
-      fragment: { module: outModule, targets: [{ format }] },
-    });
+    this.outputPipeline = this.makeOutput({ p3: false, warn: false });
+  }
+  private makeOutput(view: ViewMode): GPURenderPipeline {
+    const module = this.device.createShaderModule({ code: outputShader(this.alpha, view) });
+    return this.device.createRenderPipeline({ layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format: this.format }] } });
+  }
+  /** Только для экрана: в экспорт это не попадает. */
+  setView(view: ViewMode): void {
+    this.outputPipeline = this.makeOutput(view);
+    this.context.configure({ device: this.device, format: this.format, alphaMode: 'opaque', colorSpace: view.p3 ? 'display-p3' : 'srgb' });
   }
 
   private readonly warmed = new WeakSet<Layer>();

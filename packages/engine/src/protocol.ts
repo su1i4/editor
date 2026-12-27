@@ -7,6 +7,7 @@ export type SourceSpec = { original: MediaLocation | null; proxy: MediaLocation 
 import type { Lut, Tick } from '@editor/schema';
 import type { FontBytes } from './text/fonts';
 import type { ScopeKind } from './scopes';
+import type { ViewMode } from './shaders';
 
 export type Luts = Record<string, Lut>;
 
@@ -33,6 +34,7 @@ export type PreviewRequest =
   | { type: 'font'; key: string; bytes: ArrayBuffer }
   /** canvas передаётся один раз. kind null: приборы закрыты. */
   | { type: 'scopes'; canvas?: OffscreenCanvas; kind: ScopeKind | null }
+  | { type: 'view'; view: ViewMode }
   | { type: 'useProxy'; value: boolean }
   /** Доля от полного разрешения во время игры. 0: подбирать самому. */
   | { type: 'quality'; value: number }

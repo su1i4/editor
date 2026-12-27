@@ -366,7 +366,10 @@
       "takeEmpty": "The recording is too short",
       "silentClip": "The clip is silent, nothing to match",
       "measureFailed": "Could not measure loudness",
-      "chooseSound": "Select a clip on an audio track"
+      "chooseSound": "Select a clip on an audio track",
+      "frameFailed": "Could not read the frame. Put the playhead on a picture.",
+      "greyPicked": "That is grey and has no hue. Pick something more colorful.",
+      "pointExists": "There are already points here, or too many of them"
     },
     "mismatch": {
       "title": "Different lengths",
@@ -564,7 +567,14 @@
       "mergeCaptions": "Merge captions",
       "setSound": "Channels and pitch",
       "setFade": "Audio fade",
-      "scaleGains": "Normalize"
+      "scaleGains": "Normalize",
+      "addGrade": "Grade version",
+      "useGrade": "Switch grade",
+      "removeGrade": "Delete grade version",
+      "applyGrade": "Apply grade",
+      "addStill": "Add still",
+      "renameStill": "Rename still",
+      "removeStill": "Delete still"
     },
     "close": "Close",
     "adjustment": "Adjustment layer",
@@ -878,7 +888,8 @@
       "effects": "Effects",
       "scopes": "Scopes",
       "titles": "Titles",
-      "captions": "Captions"
+      "captions": "Captions",
+      "color": "Color"
     },
     "scopes": {
       "waveform": "Waveform",
@@ -933,7 +944,20 @@
       "file": "Your file",
       "white": "White",
       "pink": "Pink",
-      "crackle": "Crackle"
+      "crackle": "Crackle",
+      "lgg": "Lift, gamma, gain",
+      "log": "Log",
+      "slog3cine": "Sony S-Log3, S-Gamut3.Cine",
+      "slog3": "Sony S-Log3, S-Gamut3",
+      "clog2": "Canon Log 2",
+      "clog3": "Canon Log 3",
+      "vlog": "Panasonic V-Log",
+      "flog": "Fujifilm F-Log",
+      "flog2": "Fujifilm F-Log2",
+      "dlog": "DJI D-Log",
+      "logc3": "ARRI LogC3",
+      "logc4": "ARRI LogC4",
+      "applelog": "Apple Log"
     },
     "groups": {
       "all": "All",
@@ -1041,7 +1065,11 @@
       "drive": "Drive",
       "robot": "Robot",
       "wobble": "Wobble",
-      "noise": "Noise"
+      "noise": "Noise",
+      "log": "Log to Rec.709",
+      "wheels": "Color wheels",
+      "hslCurves": "HSL curves",
+      "secondary": "Secondary correction"
     },
     "params": {
       "temperature": "Temperature",
@@ -1117,7 +1145,7 @@
       "invert": "Invert",
       "side": "Direction",
       "turn": "Turn",
-      "blur": "Blur",
+      "blur": "Blur matte",
       "corner": "Corner",
       "shape": "Shape",
       "pattern": "Pattern",
@@ -1151,7 +1179,30 @@
       "drive": "Drive",
       "comb": "Metal",
       "depth": "Depth",
-      "kind": "Kind"
+      "kind": "Kind",
+      "profile": "Camera profile",
+      "rolloff": "Highlight roll-off",
+      "mids": "Midtones",
+      "offset": "Offset",
+      "shadowsLevel": "Shadows level",
+      "midsLevel": "Midtones level",
+      "highlightsLevel": "Highlights level",
+      "offsetLevel": "Offset level",
+      "hueSat": "Hue vs Sat",
+      "hueHue": "Hue vs Hue",
+      "hueLuma": "Hue vs Luma",
+      "lumaSat": "Luma vs Sat",
+      "satSat": "Sat vs Sat",
+      "hue": "Hue",
+      "hueWidth": "Hue width",
+      "hueSoft": "Hue softness",
+      "satLow": "Saturation from",
+      "satHigh": "Saturation to",
+      "satSoft": "Saturation softness",
+      "lumaLow": "Luma from",
+      "lumaHigh": "Luma to",
+      "lumaSoft": "Luma softness",
+      "hueShift": "Hue shift"
     },
     "blends": {
       "normal": "Normal",
@@ -1337,7 +1388,33 @@
       "дБ": "dB",
       "мс": "ms",
       "с": "s"
-    }
+    },
+    "wheelKeys": "Show numbers and keys",
+    "curvePick": "Pick a color",
+    "rangePick": "Pick a color range",
+    "versions": "Grade versions",
+    "addVersion": "New version",
+    "removeVersion": "Delete version {name}",
+    "matching": "Match to a reference",
+    "holdFrame": "Use this frame as reference",
+    "match": "Match clip color",
+    "compare": "Compare on the monitor",
+    "dropReference": "Clear reference",
+    "reference": "Reference frame",
+    "split": "Compare split",
+    "gallery": "Gallery",
+    "galleryEmpty": "Save a frame to reuse its grade on any clip.",
+    "saveStill": "Save frame and grade",
+    "stillName": "Still {n}",
+    "stillTitle": "Still name",
+    "stillMenu": "Actions for {name}",
+    "applyStill": "Apply grade from {name}",
+    "asReference": "Use as reference",
+    "removeStill": "Delete still",
+    "screen": "Display",
+    "gamutWarn": "Mark clipping and out-of-gamut color",
+    "p3": "Display P3 screen",
+    "p3None": "This screen only shows sRGB."
   },
   "titles": {
     "text": "Text",

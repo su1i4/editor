@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { useEffect, useRef } from 'react';
 import { SIDES, useEditor, useEditorState } from '@/features/editor';
 import { Captions } from '../captions';
+import { ColorPanel } from '../color';
 import { Effects } from '../effects';
 import { Inspector } from '../inspector';
 import { Loudness } from './loudness';
@@ -28,6 +29,7 @@ export function SidePanel({ workspaceId, readOnly }: { workspaceId: string; read
       {side === 'titles' && <div className="min-h-0"><Titles readOnly={readOnly} /></div>}
       {side === 'captions' && <div className="min-h-0"><Captions workspaceId={workspaceId} readOnly={readOnly} /></div>}
       {side === 'effects' && <div className="min-h-0"><Effects workspaceId={workspaceId} readOnly={readOnly} /></div>}
+      {side === 'color' && <div className="min-h-0"><ColorPanel readOnly={readOnly} /></div>}
       {side === 'scopes' && <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto]"><Scopes /><Loudness /></div>}
     </div>
   );

@@ -1,3 +1,4 @@
+import { gamutMatrix } from '@editor/schema';
 /**
  * Слой рисуется в линейном свете в rgba16float, в конце вывод в sRGB.
  * external читает кадр декодера без копирования. texture нужен браузерам без importExternalTexture.
@@ -92,8 +93,11 @@ ${plain ? '  return read(v.uv) * layer.c.w;' : `
 }
 `;
 
+const TO_P3 = gamutMatrix('rec709', 'p3');
 /** alpha: прозрачный фон, цвет не умножен на прозрачность. Иначе фон чёрный. */
-export const outputShader = (alpha: boolean) => /* wgsl */ `
+/** Как показывать на экране (CC-06): p3 для широкого экрана, warn красит полосами цвет вне охвата и пересвет. */
+export type ViewMode = { p3: boolean; warn: boolean };
+export const outputShader = (alpha: boolean, view: ViewMode = { p3: false, warn: false }) => /* wgsl */ `
 @group(0) @binding(0) var comp: texture_2d<f32>;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -106,7 +110,10 @@ fn toSrgb(c: vec3f) -> vec3f {
 }
 
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
-  let c = textureLoad(comp, vec2i(p.xy), 0);
+  ${view.warn || view.p3 ? 'var' : 'let'} c = textureLoad(comp, vec2i(p.xy), 0);
+  ${view.warn ? 'let bad = any(c.rgb < vec3f(-0.004)) || any(c.rgb > vec3f(1.004)) || all(c.rgb >= vec3f(0.995)); let stripe = fract((p.x + p.y) / 12.0) < 0.5;' : ''}
+  ${view.p3 ? `c = vec4f(mat3x3f(${[0, 3, 6, 1, 4, 7, 2, 5, 8].map((i) => TO_P3[i]!.toFixed(9)).join(', ')}) * c.rgb, c.a);` : ''}
+  ${view.warn ? 'if (bad && stripe) { return vec4f(1.0, 0.1, 0.75, 1.0); }' : ''}
   ${alpha
     ? 'return vec4f(toSrgb(clamp(c.rgb / max(c.a, 0.0001), vec3f(0.0), vec3f(1.0))), c.a);'
     : 'return vec4f(toSrgb(clamp(c.rgb, vec3f(0.0), vec3f(1.0))), 1.0);'}

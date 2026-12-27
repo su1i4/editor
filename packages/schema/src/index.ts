@@ -18,3 +18,4 @@ export * from './text-anim.js';
 export * from './captions.js';
 export * from './looks.js';
 export * from './sound.js';
+export * from './log.js';

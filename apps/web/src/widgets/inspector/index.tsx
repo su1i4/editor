@@ -13,6 +13,7 @@ import { useErrorText } from '@/shared/api/use-error-text';
 import { Button, FormError, Menu, TextField } from '@/shared/ui';
 import { measureColor } from './auto';
 import { EqGraph } from './eq';
+import { CurvePicker, RangePicker, Wheels } from './grade';
 import { SoundFields } from './sound';
 import { ColorTagField, TimeFields } from './time';
 import { AnimFields, LookFields, ShapeFields, TextFields } from './title';
@@ -185,13 +186,19 @@ function UniformScale(row: Row) {
   );
 }
 
+/** Эти строки показаны колёсами, поэтому отдельно они нужны только для ключей. */
+const WHEEL_ROWS = Object.fromEntries(['shadows', 'mids', 'highlights', 'offset'].flatMap((k) => [[k, 1], [`${k}Level`, 1]]));
+
 function EffectBlock({ effect: e, index, workspaceId, ...row }: Row & { effect: Effect; index: number; workspaceId: string }) {
   const t = useTranslations('look');
   const s = useEditor();
   const { item, readOnly } = row;
   const def = effectDef(e.type);
-  const [curve, setCurve] = useState('all');
+  const tabbed = e.type === 'curves' || e.type === 'hslCurves';
+  const [curve, setCurve] = useState(() => (e.type === 'hslCurves' ? 'hueSat' : 'all'));
+  const axis = def?.params[curve]?.type === 'curve' ? def.params[curve].axis : undefined;
   const [band, setBand] = useState(3);
+  const [wheelKeys, setWheelKeys] = useState(false);
   const sound = !!item.audio;
   const title = def ? t(`effects.${e.type}`) : t('unknownEffect');
   const at = { itemId: item.id, effectId: e.id };
@@ -214,17 +221,21 @@ function EffectBlock({ effect: e, index, workspaceId, ...row }: Row & { effect: 
     >
       {def && (
         <>
-          {e.type === 'curves' && (
-            <div className="flex gap-1 pl-7">
+          {tabbed && (
+            <div className="flex flex-wrap gap-1 pl-7">
               {Object.keys(def.params).map((k) => <button key={k} type="button" aria-pressed={curve === k} onClick={() => setCurve(k)} className="rounded px-2 py-0.5 text-sm text-muted hover:bg-raised aria-pressed:bg-raised aria-pressed:text-text">{t(`params.${k}`)}</button>)}
             </div>
           )}
+          {e.type === 'wheels' && <Wheels item={item} effect={e} t={row.t} readOnly={readOnly} />}
+          {e.type === 'secondary' && <RangePicker item={item} effect={e} t={row.t} readOnly={readOnly} />}
+          {e.type === 'hslCurves' && axis && <CurvePicker item={item} effect={e} t={row.t} readOnly={readOnly} curve={curve} axis={axis} />}
           {e.type === 'eq' && <EqGraph item={item} effect={e} t={row.t} band={band} onBand={setBand} readOnly={readOnly} />}
-          {Object.entries(def.params).filter(([k]) => (e.type !== 'curves' || k === curve) && (e.type !== 'eq' || k.startsWith(`b${band}`)) && (e.type !== 'impulse' || k !== 'file' || e.params.space?.value === 'file')).map(([k, p]) => (
+          {Object.entries(def.params).filter(([k]) => (!tabbed || k === curve) && (e.type !== 'wheels' || !(k in WHEEL_ROWS) || e.params[k]?.keys?.length || wheelKeys) && (e.type !== 'eq' || k.startsWith(`b${band}`)) && (e.type !== 'impulse' || k !== 'file' || e.params.space?.value === 'file')).map(([k, p]) => (
             <Property key={k} {...row} path={['effects', e.id, 'params', k]} label={t(`params.${e.type === 'eq' ? k.slice(2) : k}`)} animate={p.type !== 'lut' && p.type !== 'sound'}>
               {(v, edit) => <ParamField def={p} value={v} edit={edit} tone={k} lut={p.type === 'lut' ? <LutField workspaceId={workspaceId} value={v as string} edit={edit} /> : p.type === 'sound' && <SoundFile value={v as string} edit={edit} />} />}
             </Property>
           ))}
+          {e.type === 'wheels' && <label className="flex items-center gap-2 pl-7 text-sm text-muted"><input type="checkbox" checked={wheelKeys} onChange={(x) => setWheelKeys(x.target.checked)} className="size-4 accent-accent" />{t('wheelKeys')}</label>}
           <Property {...row} path={['effects', e.id, 'amount']} label={t('amount')}>
             {(v, edit) => {
               const f = { ...edit, value: (v as number) * 100, min: 0, max: 100, step: 1, onDrag: (x: number) => edit.onDrag(x / 100), onCommit: (x: number) => edit.onCommit(x / 100) };

@@ -26,7 +26,9 @@ test('каждый эффект рисуется, меняет картинку 
   // У этих начальные значения ничего не меняют.
   const neutral = new Set<EffectType>(['basic', 'curves', 'lut', 'cornerPin']);
   const outside = new Set<EffectType>(['shadow', 'stroke', 'reflection', 'round']);
-  const params: Partial<Record<EffectType, object>> = { replaceColor: { from: '#5080b0' }, keepColor: { color: '#14aa46' }, displace: { speed: 2 } };
+  const params: Partial<Record<EffectType, object>> = { replaceColor: { from: '#5080b0' }, keepColor: { color: '#14aa46' }, displace: { speed: 2 },
+    // Сами по себе эти трое картинку не меняют: крутим им по ручке.
+    wheels: { midsLevel: 30 }, hslCurves: { satSat: [{ x: 0, y: 0.8 }, { x: 1, y: 0.8 }] }, secondary: { hueWidth: 360, satLow: 0, exposure: 1 } };
   const problems: string[] = [];
   const ok = (v: boolean, m: string) => { if (!v) problems.push(m); };
   const sheet: [string, Buffer][] = [['исходник', plain]];

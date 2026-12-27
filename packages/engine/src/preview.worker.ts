@@ -4,6 +4,7 @@ import { wallNow, type PreviewEvent, type PreviewRequest, type PreviewStats, typ
 import { Renderer } from './renderer';
 import { hasSource, LayerIndex, shownFrom, smoothAt, sourceOfSpan, sourceTickAt, type Layer, type Scene } from './scene';
 import type { ScopeKind } from './scopes';
+import type { ViewMode } from './shaders';
 import { FontBook } from './text';
 import { frameLedger, openSource, release, type FrameFeed, type FrameSource, type MediaLocation } from './source';
 
@@ -33,6 +34,7 @@ async function addFont(key: string, bytes: ArrayBuffer) {
 }
 let scopeCanvas: OffscreenCanvas | null = null;
 let scopeKind: ScopeKind | null = null;
+let view: ViewMode | null = null;
 let currentTick: Tick = 0;
 
 // ---------- файлы: открываются, когда понадобились ----------
@@ -459,6 +461,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewRequest>) => {
         for (const [id, lut] of luts) renderer.setLut(id, lut);
         void book?.then((b) => { renderer?.setFonts(b); if (scene && !playing) setScene(scene); });
         renderer.setColors(specs);
+        if (view) renderer.setView(view);
         if (scopeCanvas) renderer.setScopes(scopeCanvas);
         renderer.setScopeKind(scopeKind);
         post({ type: 'initialized', adapter: renderer.adapter, path: renderer.path });
@@ -504,6 +507,11 @@ self.onmessage = async ({ data }: MessageEvent<PreviewRequest>) => {
       if (data.canvas) scopeCanvas = data.canvas;
       if (scopeCanvas) renderer?.setScopes(scopeCanvas);
       renderer?.setScopeKind(scopeKind);
+      if (scene && !playing) draw(index!.at(currentTick));
+      break;
+    case 'view':
+      view = data.view;
+      renderer?.setView(view);
       if (scene && !playing) draw(index!.at(currentTick));
       break;
     case 'useProxy':

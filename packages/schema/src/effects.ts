@@ -1,3 +1,4 @@
+import { LOG_PROFILES } from './log.js';
 import { isSoundEffect, SOUND_EFFECTS, type SoundGroup } from './sound.js';
 
 /**
@@ -7,10 +8,12 @@ import { isSoundEffect, SOUND_EFFECTS, type SoundGroup } from './sound.js';
 export type ParamDef =
   | { type: 'number'; min: number; max: number; value: number; step?: number; unit?: '%' | '°' | 'Гц' | 'дБ' | 'мс' | 'с' }
   | { type: 'color'; value: string }
-  | { type: 'point'; value: { x: number; y: number } }
+  /** wheel: цветовое колесо, середина ничего не меняет. */
+  | { type: 'point'; value: { x: number; y: number }; wheel?: boolean }
   | { type: 'bool'; value: boolean }
   | { type: 'choice'; value: string; options: readonly string[] }
-  | { type: 'curve'; value: { x: number; y: number }[] }
+  /** axis: что отложено по горизонтали, если это не яркость канала. По кругу замыкается только тон. */
+  | { type: 'curve'; value: { x: number; y: number }[]; axis?: 'hue' | 'luma' | 'sat' }
   | { type: 'lut'; value: string }
   /** Файл из медиатеки проекта. */
   | { type: 'image'; value: string }
@@ -37,6 +40,8 @@ const center: ParamDef = { type: 'point', value: { x: 0.5, y: 0.5 } };
 const bool = (value: boolean): ParamDef => ({ type: 'bool', value });
 const choice = (value: string, ...options: string[]): ParamDef => ({ type: 'choice', value, options });
 const curve: ParamDef = { type: 'curve', value: [{ x: 0, y: 0 }, { x: 1, y: 1 }] };
+const flat = (axis: 'hue' | 'luma' | 'sat'): ParamDef => ({ type: 'curve', value: [{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }], axis });
+const wheel: ParamDef = { type: 'point', value: { x: 0.5, y: 0.5 }, wheel: true };
 const signed = (value = 0) => n(-100, 100, value, 1);
 const past = (count: number, step: number) => Array.from({ length: Math.round(count) }, (_, i) => (i + 1) * Math.round(step));
 
@@ -44,6 +49,14 @@ const defs = {
   // цвет
   basic: { group: 'color', params: { temperature: signed(), tint: signed(), exposure: n(-5, 5, 0, 0.05), contrast: signed(), highlights: signed(), shadows: signed(), whites: signed(), blacks: signed(), saturation: signed(), vibrance: signed() } },
   curves: { group: 'color', params: { all: curve, red: curve, green: curve, blue: curve } },
+  log: { group: 'color', params: { profile: choice('slog3cine', ...LOG_PROFILES), exposure: n(-5, 5, 0, 0.05), rolloff: pct(0) } },
+  wheels: { group: 'color', params: { mode: choice('lgg', 'lgg', 'log'), shadows: wheel, shadowsLevel: signed(), mids: wheel, midsLevel: signed(), highlights: wheel, highlightsLevel: signed(), offset: wheel, offsetLevel: signed(), saturation: signed() } },
+  hslCurves: { group: 'color', params: { hueSat: flat('hue'), hueHue: flat('hue'), hueLuma: flat('hue'), lumaSat: flat('luma'), satSat: flat('sat') } },
+  secondary: { group: 'color', params: {
+    hue: deg(0, 0, 360), hueWidth: deg(40, 0, 360), hueSoft: deg(20, 0, 180), satLow: pct(15), satHigh: pct(100), satSoft: pct(10), lumaLow: pct(5), lumaHigh: pct(100), lumaSoft: pct(10),
+    clean: pct(10), blur: n(0, 5, 0.2, 0.05, '%'), invert: bool(false), matte: bool(false),
+    temperature: signed(), tint: signed(), exposure: n(-5, 5, 0, 0.05), contrast: signed(), saturation: signed(), hueShift: deg(0, -180, 180),
+  } },
   lut: { group: 'color', params: { lut: { type: 'lut', value: '' } } },
   vignette: { group: 'color', params: { strength: signed(-50), size: pct(70, 150), softness: pct(60), roundness: pct(100), center } },
   bw: { group: 'color', params: { red: pct(30, 200, -100), green: pct(59, 200, -100), blue: pct(11, 200, -100) } },

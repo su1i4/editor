@@ -1,5 +1,6 @@
 import type { Command } from './command.js';
 import * as edit from './edit.js';
+import * as grade from './grade.js';
 import * as library from './library.js';
 import * as properties from './properties.js';
 import * as sound from './sound.js';
@@ -22,9 +23,10 @@ export * from './transitions.js';
 export * from './time.js';
 export * from './titles.js';
 export * from './sound.js';
+export * from './grade.js';
 
 /** Все команды по имени: так их можно сохранить на диск и повторить после сбоя. */
 const isCommand = (x: unknown): x is Command => typeof x === 'object' && x !== null && 'run' in x;
 export const COMMANDS: ReadonlyMap<string, Command> = new Map(
-  [library, edit, structure, properties, sound, time, titles, transitions].flatMap((m) => Object.values(m) as unknown[]).filter(isCommand).map((c) => [c.id, c]),
+  [library, edit, grade, structure, properties, sound, time, titles, transitions].flatMap((m) => Object.values(m) as unknown[]).filter(isCommand).map((c) => [c.id, c]),
 );

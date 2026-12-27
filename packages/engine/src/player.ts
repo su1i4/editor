@@ -4,6 +4,7 @@ import type { AdapterSummary } from './renderer';
 import type { Scene } from './scene';
 import type { Lut, Tick } from '@editor/schema';
 import type { ScopeKind } from './scopes';
+import type { ViewMode } from './shaders';
 
 type Reply = Extract<PreviewEvent, { type: 'reply' }>;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -107,6 +108,10 @@ export class Player {
   setScopes(kind: ScopeKind | null, canvas?: HTMLCanvasElement): void {
     const c = canvas?.transferControlToOffscreen();
     this.send({ type: 'scopes', kind, ...(c ? { canvas: c } : {}) }, c ? [c] : []);
+  }
+
+  setView(view: ViewMode): void {
+    this.send({ type: 'view', view });
   }
 
   setUseProxy(value: boolean): void {

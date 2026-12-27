@@ -154,3 +154,28 @@ test('у каждого пресета титров, оси и группы шр
   has('templates', keys); has('samples', keys);
   for (const [, id] of source.matchAll(/font: '(g:\w+)'/g)) assert.ok(S.familyOf(id), id);
 });
+
+test('согласование кадров: испорченный кадр возвращается к эталону (CC-18)', async () => {
+  const { matchColor } = await import('../src/widgets/color/match-color.mjs');
+  // Кадр: градиент, цветные поля и кожа.
+  let seed = 5;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const want = [];
+  for (let i = 0; i < 20_000; i++) {
+    const k = rnd();
+    if (k < 0.15) { const l = 0.75 + 0.35 * rnd(); want.push([214 * l, 164 * l, 138 * l]); } else if (k < 0.5) { const v = 255 * rnd(); want.push([v, v, v]); } else want.push([rnd() * 200, 40 + rnd() * 160, 60 + rnd() * 190]);
+  }
+  const data = (l) => Uint8ClampedArray.from(l.flatMap((c) => [...c, 255]));
+  // Другая камера: холоднее, темнее, контраст ниже.
+  const spoil = (v, k, g, lift) => 255 * Math.min(1, Math.max(0, lift + (k - lift) * (v / 255) ** g));
+  const got = want.map(([r, g, b]) => [spoil(r, 0.8, 1.15, 0.05), spoil(g, 0.86, 1.1, 0.06), spoil(b, 0.98, 0.95, 0.1)]);
+  const m = matchColor(data(got), data(want));
+  const turn = (p) => { const [x, y] = [(p.x - 0.5) * 2, (0.5 - p.y) * 2]; return [x, -0.5 * x + 0.8660254 * y, -0.5 * x - 0.8660254 * y]; };
+  const [s, mid, h] = [[m.shadows, m.shadowsLevel], [m.mids, m.midsLevel], [m.highlights, m.highlightsLevel]].map(([p, l]) => turn(p).map((v) => v + l / 100));
+  const fix = (c) => { const o = c.map((v, i) => Math.max(0, (v / 255 + 0.3 * s[i] * (1 - v / 255)) * (1 + 0.6 * h[i])) ** (2 ** -mid[i])); const y = 0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2]; return o.map((v) => 255 * Math.min(1, Math.max(0, y + (v - y) * (1 + m.saturation / 100)))); };
+  const error = (l) => l.reduce((a, c, i) => a + Math.abs(c[0] - want[i][0]) + Math.abs(c[1] - want[i][1]) + Math.abs(c[2] - want[i][2]), 0) / l.length / 3;
+  const [before, after] = [error(got), error(got.map(fix))];
+  assert.ok(after < 4 && after < before / 4, `было ${before.toFixed(1)}, стало ${after.toFixed(1)}`);
+  const same = matchColor(data(want), data(want));
+  assert.ok(Math.abs(same.shadowsLevel) < 1 && Math.abs(same.midsLevel) < 1 && Math.abs(same.highlightsLevel) < 1 && same.saturation === 0, 'одинаковые кадры трогать незачем');
+});

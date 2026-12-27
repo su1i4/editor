@@ -1,5 +1,6 @@
 'use client';
 
+import { Compare } from './compare';
 import { Overlay } from './overlay';
 import { Pen } from './pen';
 import { formatTimecode, frameToTick, tickToFrame, type Rational, type Tick } from '@editor/schema';
@@ -135,6 +136,7 @@ export function Monitor({ which, onSnapshot, snapshotBusy, readOnly = false }: {
       <h2 className="truncate px-3 pt-2 pb-1 text-sm text-muted">{which === 'source' ? (ref?.name ?? t('source')) : `${t('program')}: ${sequence.name}`}</h2>
       <div className="relative min-h-0 flex-1 bg-black">
         <div ref={host} className="absolute inset-0" />
+        {which === 'program' && <Compare />}
         {which === 'program' && guides && <Guides width={sequence.width} height={sequence.height} />}
         {which === 'program' && !idle && !fatal && <Overlay readOnly={readOnly} />}
         {which === 'program' && !fatal && <Pen readOnly={readOnly} />}

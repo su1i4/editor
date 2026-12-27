@@ -1,7 +1,7 @@
 import {
   clipTimeOf, colorFix, frameDuration, frameToTick, tickToFrame, usedTicks, type Asset, type Graphic, type Item, type Lut, type Shape, type TextBlock, type MediaRef, type ProjectDoc, type Sequence, type Tick, type Track,
 } from '@editor/schema';
-import { compileSequence, FontBook, type FontBytes, fontsOf, type Luts, NEUTRAL_COLOR, Player, type ScopeKind, type PreviewStats, type Scene, type SourceSpec } from '@editor/engine';
+import { compileSequence, FontBook, type FontBytes, fontsOf, type Luts, NEUTRAL_COLOR, Player, type ScopeKind, type ViewMode, type PreviewStats, type Scene, type SourceSpec } from '@editor/engine';
 import {
   addAdjustment, addEffect, closeGaps, CommandError, keyTimes, editPoints, enableItems, endOf, execute, expand, linkItems, pasteItems, placeClips, planEdit, putMarker,
   addCaption, addGraphic, addTrack, addTransition, type Cut, cutsOf, freezeFrame, lacksHandles, nearestCut, removeTransitions,
@@ -15,7 +15,7 @@ import { isSound, transitionPrefs } from './prefs';
 export const TOOLS = ['select', 'forward', 'ripple', 'roll', 'rate', 'razor', 'slip', 'slide'] as const;
 export type Tool = (typeof TOOLS)[number];
 /** Что показано в левой верхней панели рядом с Program. */
-export const SIDES = ['source', 'props', 'titles', 'captions', 'effects', 'scopes'] as const;
+export const SIDES = ['source', 'props', 'titles', 'captions', 'effects', 'color', 'scopes'] as const;
 export type Side = (typeof SIDES)[number];
 export type Panel = 'library' | 'source' | 'program' | 'timeline';
 export type Marks = { in: Tick | null; out: Tick | null };
@@ -45,6 +45,10 @@ export type EditorState = {
   focus: Panel;
   side: Side;
   scope: ScopeKind;
+  /** Показ на экране: широкий охват и предупреждение (CC-06). */
+  view: ViewMode;
+  /** Кадр, с которым сравнивают (CC-18). split: доля ширины, занятая эталоном. */
+  reference: { url: string; name: string; split: number; on: boolean } | null;
   /** Маска, ручки которой показаны на мониторе. */
   mask: string | null;
   /** Выбранный переход. Вместе с клипами он не выделяется. */
@@ -109,7 +113,7 @@ export class EditorSession {
     const sequenceId = doc.document.sequenceOrder[0]!;
     this.ui = createStore<EditorState>(() => ({
       sequenceId, selection: new Set(), gap: null, tool: 'select', snapping: true, draft: null, hint: null, marks: {}, source: null,
-      sourceMarks: {}, patch: {}, untargeted: new Set(), scale: 240_000 / 40, scroll: 0, trackSize: 'medium', focus: 'timeline', side: 'source', scope: 'waveform', mask: null, transition: null, writing: null, pen: false, fonts: 0, speedLines: false, volumeLines: true, record: null,
+      sourceMarks: {}, patch: {}, untargeted: new Set(), scale: 240_000 / 40, scroll: 0, trackSize: 'medium', focus: 'timeline', side: 'source', scope: 'waveform', view: { p3: false, warn: false }, reference: null, mask: null, transition: null, writing: null, pen: false, fonts: 0, speedLines: false, volumeLines: true, record: null,
       maximized: null, loop: false, guides: false, quality: 0, playing: { source: false, program: false }, stats: null, fatal: null, notice: null, typing: null, dialog: null,
     }));
     this.unsubscribe = doc.subscribe(() => this.documentChanged());
@@ -118,6 +122,7 @@ export class EditorSession {
 
   dispose(): void {
     this.unsubscribe();
+    this.setReference(null);
     this.program?.dispose();
     this.source?.dispose();
     this.program = this.source = null;
@@ -203,6 +208,7 @@ export class EditorSession {
     if (which === 'program') {
       p.onStats = (stats) => this.ui.setState({ stats });
       this.scopeCanvas = Object.assign(document.createElement('canvas'), { className: 'size-full object-contain' });
+      p.setView(this.state.view);
       p.setScopes(this.state.side === 'scopes' ? this.state.scope : null, this.scopeCanvas);
       for (const [id, lut] of this.luts) p.setLut(id, lut);
       for (const [key, bytes] of this.fonts) p.setFont(key, bytes);
@@ -271,6 +277,16 @@ export class EditorSession {
   setScope(scope: ScopeKind): void {
     this.ui.setState({ scope });
     this.program?.setScopes(scope);
+  }
+
+  setView(view: ViewMode): void {
+    this.ui.setState({ view });
+    this.program?.setView(view);
+  }
+  setReference(next: EditorState['reference']): void {
+    const old = this.state.reference;
+    if (old && old.url !== next?.url && old.url.startsWith('blob:')) URL.revokeObjectURL(old.url);
+    this.ui.setState({ reference: next });
   }
 
   specs(): Record<string, SourceSpec> {

@@ -366,7 +366,10 @@
       "takeEmpty": "Запись слишком короткая",
       "silentClip": "В клипе тишина, подгонять нечего",
       "measureFailed": "Не получилось измерить громкость",
-      "chooseSound": "Выделите клип на звуковой дорожке"
+      "chooseSound": "Выделите клип на звуковой дорожке",
+      "frameFailed": "Не получилось взять кадр. Поставьте плейхед на картинку.",
+      "greyPicked": "Это серый: у него нет тона. Возьмите более цветное место.",
+      "pointExists": "Здесь уже есть точки или их слишком много"
     },
     "mismatch": {
       "title": "Разная длина",
@@ -564,7 +567,14 @@
       "mergeCaptions": "Объединить реплики",
       "setSound": "Каналы и высота звука",
       "setFade": "Затухание звука",
-      "scaleGains": "Нормализация"
+      "scaleGains": "Нормализация",
+      "addGrade": "Версия цвета",
+      "useGrade": "Смена версии цвета",
+      "removeGrade": "Удаление версии цвета",
+      "applyGrade": "Цветокоррекция",
+      "addStill": "Кадр в галерею",
+      "renameStill": "Название кадра",
+      "removeStill": "Удаление кадра"
     },
     "close": "Закрыть",
     "adjustment": "Слой коррекции",
@@ -878,7 +888,8 @@
       "effects": "Эффекты",
       "scopes": "Приборы",
       "titles": "Титры",
-      "captions": "Субтитры"
+      "captions": "Субтитры",
+      "color": "Цвет"
     },
     "scopes": {
       "waveform": "Яркость",
@@ -933,7 +944,20 @@
       "file": "Свой файл",
       "white": "Белый",
       "pink": "Розовый",
-      "crackle": "Радиотреск"
+      "crackle": "Радиотреск",
+      "lgg": "Lift, gamma, gain",
+      "log": "Log",
+      "slog3cine": "Sony S-Log3, S-Gamut3.Cine",
+      "slog3": "Sony S-Log3, S-Gamut3",
+      "clog2": "Canon Log 2",
+      "clog3": "Canon Log 3",
+      "vlog": "Panasonic V-Log",
+      "flog": "Fujifilm F-Log",
+      "flog2": "Fujifilm F-Log2",
+      "dlog": "DJI D-Log",
+      "logc3": "ARRI LogC3",
+      "logc4": "ARRI LogC4",
+      "applelog": "Apple Log"
     },
     "groups": {
       "all": "Все",
@@ -1041,7 +1065,11 @@
       "drive": "Перегруз",
       "robot": "Робот",
       "wobble": "Плавание высоты",
-      "noise": "Шум"
+      "noise": "Шум",
+      "log": "Log в Rec.709",
+      "wheels": "Цветовые колёса",
+      "hslCurves": "Кривые HSL",
+      "secondary": "Вторичная коррекция"
     },
     "params": {
       "temperature": "Температура",
@@ -1117,7 +1145,7 @@
       "invert": "Наоборот",
       "side": "Направление",
       "turn": "Вращение",
-      "blur": "Смаз",
+      "blur": "Размыть маску",
       "corner": "Угол",
       "shape": "Форма",
       "pattern": "Рисунок",
@@ -1151,7 +1179,30 @@
       "drive": "Перегруз",
       "comb": "Металл",
       "depth": "Глубина",
-      "kind": "Вид"
+      "kind": "Вид",
+      "profile": "Профиль камеры",
+      "rolloff": "Смягчить пересвет",
+      "mids": "Средние",
+      "offset": "Общий сдвиг",
+      "shadowsLevel": "Тени, уровень",
+      "midsLevel": "Средние, уровень",
+      "highlightsLevel": "Света, уровень",
+      "offsetLevel": "Сдвиг, уровень",
+      "hueSat": "Тон и насыщенность",
+      "hueHue": "Тон и тон",
+      "hueLuma": "Тон и яркость",
+      "lumaSat": "Яркость и насыщенность",
+      "satSat": "Насыщенность и насыщенность",
+      "hue": "Тон",
+      "hueWidth": "Ширина тона",
+      "hueSoft": "Мягкость тона",
+      "satLow": "Насыщенность от",
+      "satHigh": "Насыщенность до",
+      "satSoft": "Мягкость насыщенности",
+      "lumaLow": "Яркость от",
+      "lumaHigh": "Яркость до",
+      "lumaSoft": "Мягкость яркости",
+      "hueShift": "Сдвиг тона"
     },
     "blends": {
       "normal": "Обычный",
@@ -1337,7 +1388,33 @@
       "дБ": "дБ",
       "мс": "мс",
       "с": "с"
-    }
+    },
+    "wheelKeys": "Показать числа и ключи",
+    "curvePick": "Взять цвет с кадра",
+    "rangePick": "Выбрать цвет пипеткой",
+    "versions": "Версии цвета",
+    "addVersion": "Новая версия",
+    "removeVersion": "Удалить версию {name}",
+    "matching": "Подогнать под эталон",
+    "holdFrame": "Этот кадр сделать эталоном",
+    "match": "Подогнать цвет клипа",
+    "compare": "Сравнивать на мониторе",
+    "dropReference": "Убрать эталон",
+    "reference": "Эталонный кадр",
+    "split": "Граница сравнения",
+    "gallery": "Галерея",
+    "galleryEmpty": "Сохраните кадр, и его цвет можно будет поставить на любой клип.",
+    "saveStill": "Сохранить кадр с цветом",
+    "stillName": "Кадр {n}",
+    "stillTitle": "Название кадра",
+    "stillMenu": "Действия с кадром {name}",
+    "applyStill": "Поставить цвет из кадра {name}",
+    "asReference": "Сделать эталоном",
+    "removeStill": "Удалить кадр",
+    "screen": "Показ на экране",
+    "gamutWarn": "Пометить пересвет и цвет вне охвата",
+    "p3": "Экран Display P3",
+    "p3None": "Этот экран показывает только sRGB."
   },
   "titles": {
     "text": "Текст",

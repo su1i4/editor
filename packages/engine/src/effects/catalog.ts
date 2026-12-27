@@ -1,4 +1,4 @@
-import { type EffectType } from '@editor/schema';
+import { gamutMatrix, LOG_GAMUT, LOG_PROFILES, type EffectType } from '@editor/schema';
 import type { Pass } from './common';
 
 const one = (code: string): Pass[] => [{ code }];
@@ -49,6 +49,49 @@ export const SHADERS: Record<EffectType, Pass[]> = {
     var c = clamp(S(uv), vec4f(0.0), vec4f(1.0));
     let at = (c.rgb * 255.0 + 0.5) / 256.0;
     return hide(vec4f(A(vec2f(at.r, 0.5)).r, A(vec2f(at.g, 0.5)).g, A(vec2f(at.b, 0.5)).b, c.a));` }],
+  // Сигнал камеры в линейный свет сцены, потом из охвата камеры в Rec.709. Всё, что ярче белого, сохраняется для следующих эффектов.
+  log: one(`let t = T(uv); let v = enc3(t.rgb / max(t.a, 0.00001)); let id = i32(p_profile()); var l = LOG_TO_709[id] * vec3f(decodeLog(v.r, id), decodeLog(v.g, id), decodeLog(v.b, id)) * exp2(p_exposure());
+    let top = max(l.r, max(l.g, l.b)); let knee = 0.6;
+    if (p_rolloff() > 0.0 && top > knee) { let down = knee + (1.0 - knee) * (1.0 - exp(-(top - knee) / (1.0 - knee))); l *= mix(1.0, down / top, p_rolloff()); }
+    return vec4f(l * t.a, t.a);`),
+  // Lift, gamma и gain считаются в обычном цвете, как их крутит колорист. В режиме log каждое колесо сдвигает только свой участок яркости.
+  wheels: one(`let t = T(uv); let l = t.rgb / max(t.a, 0.00001); var c = sign(l) * enc3(abs(l)); let k = 0.01;
+    let s = turn(p_shadows()) + p_shadowsLevel() * k; let m = turn(p_mids()) + p_midsLevel() * k; let h = turn(p_highlights()) + p_highlightsLevel() * k; let o = turn(p_offset()) + p_offsetLevel() * k;
+    if (p_mode() == 0.0) {
+      c = (c + s * 0.3 * (1.0 - c)) * (1.0 + h * 0.6);
+      c = sign(c) * pow(abs(c), exp2(-m));
+    } else {
+      let y = clamp(lum(c), 0.0, 1.0); let lo = 1.0 - smoothstep(0.0, 0.45, y); let hi = smoothstep(0.5, 1.0, y);
+      c += (s * lo + m * (1.0 - lo) * (1.0 - hi) + h * hi) * 0.3;
+    }
+    c += o * 0.2; let g = lum(c); c = vec3f(g) + (c - g) * max(1.0 + p_saturation() * k, 0.0);
+    return vec4f(sign(c) * lin3(abs(c)) * t.a, t.a);`),
+  hslCurves: [{ aux: 'hsl', code: `let t = S(uv); var c = max(t.rgb, vec3f(0.0)); let q = hsv(c); let y0 = lum(c);
+    let at = (vec3f(q.x, clamp(y0, 0.0, 1.0), clamp(q.y, 0.0, 1.0)) * 255.0 + 0.5) / 256.0;
+    let some = smoothstep(0.02, 0.15, q.y);
+    let turned = rgb(vec3f(q.x + (A(vec2f(at.x, 0.3)).r - 0.5) * some, q.yz)); let g = lum(turned);
+    // Поворот тона не должен менять яркость.
+    c = turned * select(1.0, y0 / g, g > 0.0001);
+    let sat = mix(1.0, A(vec2f(at.x, 0.1)).r * 2.0, some) * A(vec2f(at.y, 0.7)).r * 2.0 * A(vec2f(at.z, 0.9)).r * 2.0;
+    c = vec3f(y0) + (c - y0) * sat;
+    c = c * exp2((A(vec2f(at.x, 0.5)).r - 0.5) * 3.0 * some);
+    return hide(vec4f(clamp(c, vec3f(0.0), vec3f(1.0)), t.a));` }],
+  // Матте по тону, насыщенности и яркости, чистка и размытие, потом коррекция только внутри него.
+  secondary: [
+    { code: `let c = S(uv); let q = hsv(c.rgb); let y = lum(c.rgb); let d = abs(fract(q.x - p_hue() / (2.0 * PI) + 0.5) - 0.5) * 2.0 * PI;
+      var a = 1.0 - smoothstep(p_hueWidth() * 0.5, p_hueWidth() * 0.5 + p_hueSoft() + 0.0001, d); if (p_hueWidth() >= 2.0 * PI - 0.001) { a = 1.0; }
+      a *= band(q.y, p_satLow(), p_satHigh(), p_satSoft()) * band(y, p_lumaLow(), p_lumaHigh(), p_lumaSoft()); return vec4f(vec3f(a), 1.0);` },
+    { code: 'return blur(uv, vec2f(1.0, 0.0), max(p_blur(), 0.00001));' }, { code: 'return blur(uv, vec2f(0.0, 1.0), max(p_blur(), 0.00001));' },
+    { code: `let t = O(uv); let cl = p_clean() * 0.49; var a = clamp((T(uv).r - cl) / (1.0 - 2.0 * cl), 0.0, 1.0); a = mix(a, 1.0 - a, p_invert());
+      if (p_matte() > 0.5) { return vec4f(lin3(mix(vec3f(0.12), show(t).rgb, a)) * t.a, t.a); }
+      let k = 0.01; var l = t.rgb / max(t.a, 0.00001);
+      let gain = vec3f(1.0 + 0.35 * p_temperature() * k + 0.12 * p_tint() * k, 1.0 - 0.2 * p_tint() * k, 1.0 - 0.35 * p_temperature() * k + 0.12 * p_tint() * k);
+      l = l * gain / dot(gain, LUMA) * exp2(p_exposure()); var c = enc3(l); let y = lum(c);
+      c = max(c + (y - 0.5) * p_contrast() * k, vec3f(0.0)); let g = lum(c);
+      if (p_hueShift() != 0.0) { let q = hsv(c); let r = rgb(vec3f(q.x + p_hueShift() / (2.0 * PI), q.yz)); let w = lum(r); c = r * select(1.0, g / w, w > 0.0001); }
+      c = max(vec3f(g) + (c - g) * max(1.0 + p_saturation() * k, 0.0), vec3f(0.0));
+      return vec4f(mix(t.rgb, lin3(c) * t.a, a), t.a);` },
+  ],
   // Тетраэдры, как tetrahedral в FFmpeg. x: сторона таблицы, y: 1 для одномерной.
   lut: [{ aux: 'lut', code: `
     let c = clamp(S(uv), vec4f(0.0), vec4f(1.0)); let n = u.x;
@@ -230,10 +273,46 @@ export const SHADERS: Record<EffectType, Pass[]> = {
   ],
   lumaKey: one(`let c = T(uv); let k = lum(enc3(c.rgb / max(c.a, 0.00001))); var a = smoothstep(p_threshold() - p_softness() * 0.5, p_threshold() + p_softness() * 0.5 + 0.001, k); a = mix(a, 1.0 - a, p_invert()); if (p_matte() > 0.5) { return vec4f(lin3(vec3f(a)), 1.0); } return c * a;`),
 };
+const matrices = LOG_PROFILES.map((p) => { const m = gamutMatrix(LOG_GAMUT[p], 'rec709'); return `mat3x3f(${[0, 3, 6, 1, 4, 7, 2, 5, 8].map((i) => m[i]!.toFixed(9)).join(', ')})`; }).join(',\n  ');
+/** Номер профиля совпадает с местом в LOG_PROFILES. Одни камеры пишут в файл код 0..1023 как есть, другие укладывают кривую в обычный видеодиапазон. */
+const LOG = `
+const LOG_TO_709 = array<mat3x3f, ${LOG_PROFILES.length}>(
+  ${matrices});
+fn ten(x: f32) -> f32 { return pow(10.0, x); }
+fn decodeLog(v: f32, id: i32) -> f32 {
+  let c = (v * 876.0 + 64.0) / 1023.0;
+  switch id {
+    case 0, 1: { return select((c * 1023.0 - 95.0) * 0.01125 / (171.2102946929 - 95.0), ten((c * 1023.0 - 420.0) / 261.5) * 0.19 - 0.01, c >= 171.2102946929 / 1023.0); }
+    case 2: { return 0.9 * select(-(ten((0.092864125 - c) / 0.24136077) - 1.0), ten((c - 0.092864125) / 0.24136077) - 1.0, c >= 0.092864125) / 87.099375; }
+    case 3: {
+      if (c < 0.097465473) { return -0.9 * (ten((0.12783901 - c) / 0.36726845) - 1.0) / 14.98325; }
+      if (c <= 0.15277891) { return 0.9 * (c - 0.12512219) / 1.9754798; }
+      return 0.9 * (ten((c - 0.12240537) / 0.36726845) - 1.0) / 14.98325;
+    }
+    case 4: { return select((c - 0.125) / 5.6, ten((c - 0.598206) / 0.241514) - 0.00873, c >= 0.181); }
+    case 5: { return select((c - 0.092864) / 8.735631, ten((c - 0.790453) / 0.344676) / 0.555556 - 0.009468 / 0.555556, c >= 0.100537775223865); }
+    case 6: { return select((c - 0.092864) / 8.799461, ten((c - 0.384316) / 0.245281) / 5.555556 - 0.064829 / 5.555556, c >= 0.100686685370811); }
+    case 7: { return select((c - 0.0929) / 6.025, (ten(3.89616 * c - 2.27752) - 0.0108) / 0.9892, c > 0.14); }
+    case 8: { return select((v - 0.092809) / 5.367655, (ten((v - 0.385537) / 0.24719) - 0.052272) / 5.555556, v > 5.367655 * 0.010591 + 0.092809); }
+    case 9: {
+      let a = (262144.0 - 16.0) / 117.45; let b = (1023.0 - 95.0) / 1023.0; let d = 95.0 / 1023.0;
+      let s = 7.0 * log(2.0) * exp2(7.0 - 14.0 * d / b) / (a * b); let q = (exp2(14.0 * (-d / b) + 6.0) - 64.0) / a;
+      return select(v * s + q, (exp2(14.0 * (v - d) / b + 6.0) - 64.0) / a, v >= 0.0);
+    }
+    default: {
+      let r0 = -0.05641088; let pt = 47.28711236 * (0.01 - r0) * (0.01 - r0);
+      if (v >= pt) { return exp2((v - 0.69336945) / 0.08550479) - 0.00964052; }
+      return sqrt(max(v, 0.0) / 47.28711236) + r0;
+    }
+  }
+}`;
 /** Функции, нужные одному эффекту. */
 export const EXTRA: Partial<Record<EffectType, string>> = {
   // Корень вместо точной кривой sRGB: здесь нужна только похожесть цветов, а точек 225.
   bilateral: 'fn soft(c: vec4f) -> vec3f { return sqrt(max(c.rgb, vec3f(0.0)) / max(c.a, 0.00001)); }',
+  log: LOG,
+  wheels: 'fn turn(p: vec2f) -> vec3f { let v = vec2f(p.x - 0.5, 0.5 - p.y) * 2.0; return vec3f(v.x, dot(v, vec2f(-0.5, 0.8660254)), dot(v, vec2f(-0.5, -0.8660254))); }',
+  secondary: 'fn band(x: f32, lo: f32, hi: f32, s: f32) -> f32 { return smoothstep(lo - s - 0.0001, lo, x) * (1.0 - smoothstep(hi, hi + s + 0.0001, x)); }',
   lut: 'fn cell(p: vec3f, n: f32) -> vec3f { return textureLoad(aux, vec2u(u32(p.r + p.b * n), u32(p.g)), 0).rgb; }',
   neon: 'fn SO(uv: vec2f) -> vec4f { return show(O(uv)); }',
 };

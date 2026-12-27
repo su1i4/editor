@@ -551,3 +551,41 @@ test('звук: затухания не пересекаются, эффекты
   b.run(t.pasteAttributes, { ids: [other], from: own(), what: ['audio', 'effects'] });
   assert.deepEqual([own(other).audio.channels, own(other).audio.pitch, own(other).effects.length, own(other).audio.fadeIn], ['mono', 3, 5, 0]);
 });
+
+test('версии грейда и галерея: цвет переключается с масками, остальное на месте', () => {
+  const b = setup().av(0, 'long', 0, 100);
+  const v = b.at(b.V1, 0);
+  const own = () => b.doc.sequences[b.id].items[v];
+  const types = () => own().effects.map((e) => e.type).join();
+  b.run(t.addEffect, { ids: [v], type: 'gaussian' }).run(t.addEffect, { ids: [v], type: 'wheels' }).run(t.addEffect, { ids: [v], type: 'grain' });
+  const wheels = own().effects[1].id;
+  b.run(t.addMask, { itemId: v, effectId: wheels, kind: 'ellipse' }).run(t.addMask, { itemId: v, effectId: null, kind: 'rectangle' });
+  b.run(t.addGrade, { itemId: v, name: 'B', first: 'A' });
+  assert.deepEqual([own().grades.list.map((g) => g.name).join(), types(), own().masks.length], ['A,B', 'gaussian,wheels,grain', 2]);
+  const [first, second] = own().grades.list.map((g) => g.id);
+  b.run(t.removeEffect, { itemId: v, effectId: own().effects[1].id }).run(t.addEffect, { ids: [v], type: 'sepia' });
+  assert.deepEqual([types(), own().masks.length], ['gaussian,grain,sepia', 1]);
+  b.run(t.useGrade, { itemId: v, gradeId: first });
+  assert.deepEqual([types(), own().masks.length, own().effects.find((e) => e.type === 'wheels').id], ['gaussian,grain,wheels', 2, wheels]);
+  b.run(t.useGrade, { itemId: v, gradeId: second });
+  assert.deepEqual([types(), own().masks.map((m) => m.kind).join()], ['gaussian,grain,sepia', 'rectangle']);
+  b.fails(t.removeGrade, { itemId: v, gradeId: second }, 'BLOCKED');
+  for (let i = 0; i < 8; i++) b.run(t.addGrade, { itemId: v, name: `${i}`, first: 'A' });
+  b.fails(t.addGrade, { itemId: v, name: 'x', first: 'A' }, 'BLOCKED');
+  assert.deepEqual(checkInvariants(b.doc), []);
+  assert.ok(projectDocSchema.safeParse(b.doc).success);
+  // Галерея: сохранить, применить на другой клип, отменить.
+  const before = b.doc;
+  const grade = t.gradeOf(own());
+  const next = t.execute(b.doc, t.addStill, { name: 'Закат', thumb: 'data:image/webp;base64,AAAA', ...grade });
+  assert.deepEqual(t.apply(next, t.invert(t.diff(before, next))).stills, undefined);
+  const more = t.execute(next, t.addStill, { name: 'Ночь', thumb: 'data:image/webp;base64,AAAA', effects: [], masks: [] });
+  assert.deepEqual(Object.keys(t.apply(more, t.invert(t.diff(next, more))).stills).length, 1);
+  assert.deepEqual(Object.values(more.stills).map((s) => s.at), [1, 2]);
+  assert.throws(() => t.execute(next, t.addStill, { name: 'x', thumb: 'https://x', effects: [], masks: [] }));
+  b.av(200, 'long', 0, 50);
+  const other = b.at(b.V1, 1);
+  b.run(t.addEffect, { ids: [other], type: 'bw' }).run(t.applyGrade, { ids: [other], ...grade });
+  assert.deepEqual(b.doc.sequences[b.id].items[other].effects.map((e) => e.type), ['sepia']);
+  b.fails(t.applyGrade, { ids: [other], effects: own().effects }, 'NOTHING');
+});

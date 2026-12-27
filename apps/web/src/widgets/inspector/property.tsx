@@ -5,7 +5,7 @@ import { propertyOf, setProperty, moveKeys, editKeys } from '@editor/timeline';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useEditor } from '@/features/editor';
-import { ColorField, CurveField, NumberField, Slider } from './controls';
+import { ColorField, CurveField, NumberField, Slider, WheelField } from './controls';
 
 /** Выбранные ключи: путь значения и время. Общие для всей панели. */
 export type KeyPick = ReadonlyMap<string, ReadonlySet<Tick>>;
@@ -150,12 +150,13 @@ export function ParamField({ def, value, edit, tone, lut }: { def: ParamDef; val
     }
     case 'color': return <ColorField {...edit} value={value as string} />;
     case 'point': {
+      if (def.wheel) return <WheelField {...edit} value={value as { x: number; y: number }} />;
       const p = value as { x: number; y: number };
       return <>{(['x', 'y'] as const).map((k) => <NumberField key={k} label={`${edit.label} ${k.toUpperCase()}`} disabled={edit.disabled} value={p[k] * 100} min={-200} max={300} step={0.1} digits={1} unit="%" onDrag={(v) => edit.onDrag({ ...p, [k]: v / 100 })} onCommit={(v) => edit.onCommit({ ...p, [k]: v / 100 })} onCancel={edit.onCancel} />)}</>;
     }
     case 'bool': return <input type="checkbox" aria-label={edit.label} checked={value as boolean} disabled={edit.disabled} onChange={(e) => edit.onCommit(e.target.checked)} className="size-4 accent-accent" />;
     case 'choice': return <select aria-label={edit.label} value={value as string} disabled={edit.disabled} onChange={(e) => edit.onCommit(e.target.value)} className="h-7 rounded bg-raised px-1">{def.options.map((o) => <option key={o} value={o}>{t(`choices.${o}`)}</option>)}</select>;
-    case 'curve': return <CurveField {...edit} value={value as { x: number; y: number }[]} tone={(tone ?? 'all') as 'all'} />;
+    case 'curve': return <CurveField {...edit} value={value as { x: number; y: number }[]} tone={(def.axis ? 'all' : tone ?? 'all') as 'all'} {...(def.axis ? { axis: def.axis } : {})} />;
     case 'sound':
     case 'lut': return <>{lut}</>;
   }

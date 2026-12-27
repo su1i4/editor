@@ -94,12 +94,28 @@ export class EffectRunner {
     return texture;
   }
 
+  /** Пять кривых HSL строками одной таблицы, в порядке каталога. */
+  private hslView(e: Effect, t: Tick): GPUTextureView {
+    const def = effectDef('hslCurves')!;
+    const all = Object.entries(def.params).map(([k, p]) => [paramAt(e, k, t) as { x: number; y: number }[], p.type === 'curve' && p.axis === 'hue'] as const);
+    const key = `hsl${JSON.stringify(all)}`;
+    let view = this.curves.get(key);
+    if (!view) {
+      const px = new Float32Array(256 * 5 * 4);
+      all.forEach(([points, loop], row) => curveTable(points, loop).forEach((y, i) => px.set([y, y, y, 1], (row * 256 + i) * 4)));
+      view = this.upload(px, 256, 5).createView();
+      if (this.curves.size > 200) this.curves.clear();
+      this.curves.set(key, view);
+    }
+    return view;
+  }
+
   private curveView(e: Effect, t: Tick): GPUTextureView {
     const all = ['all', 'red', 'green', 'blue'].map((k) => paramAt(e, k, t) as { x: number; y: number }[]);
     const key = JSON.stringify(all);
     let view = this.curves.get(key);
     if (!view) {
-      const [m, r, g, b] = all.map(curveTable);
+      const [m, r, g, b] = all.map((c) => curveTable(c));
       const px = new Float32Array(256 * 4);
       for (let i = 0; i < 256; i++) px.set([r!, g!, b!].map((c) => sample(m!, c[i]!)), i * 4);
       view = this.upload(px, 256, 1).createView();
@@ -191,6 +207,7 @@ export class EffectRunner {
       let extra = [0, 1, 0, 0];
       let [x, y] = [pass.x ?? 0, 0];
       if (pass.aux === 'curve') aux = this.curveView(e, c.t);
+      else if (pass.aux === 'hsl') aux = this.hslView(e, c.t);
       else if (pass.aux === 'lut') {
         const l = this.luts.get(number('lut') as unknown as string);
         if (l) {
@@ -274,8 +291,16 @@ export class EffectRunner {
 }
 
 /** Монотонная кривая через точки: без выбросов между ними. */
-export function curveTable(points: readonly { x: number; y: number }[]): Float32Array {
-  const p = [...points].sort((a, b) => a.x - b.x);
+/** loop: кривая по кругу тона, конец сходится с началом. */
+export function curveTable(points: readonly { x: number; y: number }[], loop = false): Float32Array {
+  let p = [...points].sort((a, b) => a.x - b.x);
+  if (loop) {
+    // Точка в нуле и точка в единице это одно и то же место.
+    const inner = p.filter((q) => q.x > 0.0001 && q.x < 0.9999);
+    const seam = inner.length ? [] : [{ x: 0, y: p[0]!.y }];
+    const own = inner.length ? inner : seam;
+    p = [-1, 0, 1].flatMap((k) => own.map((q) => ({ x: q.x + k, y: q.y }))).concat(seam.length ? [{ x: 2, y: p[0]!.y }] : []);
+  }
   const n = p.length;
   const d = p.slice(1).map((q, i) => (q.y - p[i]!.y) / (q.x - p[i]!.x));
   const m = p.map((_, i) => (i === 0 ? d[0]! : i === n - 1 ? d[n - 2]! : d[i - 1]! * d[i]! <= 0 ? 0 : (2 * d[i - 1]! * d[i]!) / (d[i - 1]! + d[i]!)));

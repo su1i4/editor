@@ -243,7 +243,7 @@ export const enableEffect = defineCommand({
 });
 
 /** Эффекты с новыми id. Маски переезжают вместе с ними. */
-function copies(e: SequenceEdit, effects: Effect[], masks: Mask[]): { effects: Effect[]; masks: Mask[] } {
+export function copies(e: SequenceEdit, effects: Effect[], masks: Mask[]): { effects: Effect[]; masks: Mask[] } {
   const names = new Map<string, string>();
   const used = new Set(effects.flatMap((x) => x.maskIds));
   const own = masks.filter((m) => used.has(m.id)).map((m) => { const fresh = e.newId(); names.set(m.id, fresh); return { ...m, id: fresh }; });

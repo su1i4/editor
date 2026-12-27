@@ -74,6 +74,11 @@ export const maskSchema = z.object({
   params: z.record(z.string(), animatable(z.unknown())),
 });
 
+/** Цветокоррекция целиком: эффекты группы «Цвет» и маски, которые принадлежат только им. */
+const gradeSchema = z.object({ effects: z.array(effectSchema).max(50), masks: z.array(maskSchema).max(32) });
+export const MAX_GRADES = 10;
+export const MAX_STILLS = 100;
+
 export const itemSchema = z.object({
   id,
   trackId: id,
@@ -110,6 +115,8 @@ export const itemSchema = z.object({
   shape: shapeSchema.optional(),
   /** Оформление и анимация титра или фигуры. */
   graphic: graphicSchema.optional(),
+  /** Версии цветокоррекции (CC-21). Включённая живёт в effects, у неё здесь только имя. */
+  grades: z.object({ active: id, list: z.array(gradeSchema.extend({ id, name: z.string().max(100) })).min(1).max(MAX_GRADES) }).optional(),
   caption: z.object({ content: z.string(), language: z.string(), speaker: z.string().optional() }).optional(),
 });
 
@@ -187,6 +194,8 @@ export const projectDocSchema = z.object({
   sequences: z.record(id, sequenceSchema),
   bins: z.record(id, z.object({ id, name: z.string().max(200), parentId: id.optional(), color: z.string().optional() })),
   mediaRefs: z.record(id, mediaRefSchema),
+  /** Галерея: сохранённые кадры с цветокоррекцией (CC-19). thumb: маленькая картинка в data-адресе. */
+  stills: z.record(id, gradeSchema.extend({ id, at: z.int(), name: z.string().max(100), thumb: z.string().max(30_000).refine((s) => /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]*$/.test(s)) })).optional(),
   styles: z.record(id, z.object({ id, name: z.string().max(200), props: z.record(z.string(), z.unknown()) })),
 });
 
@@ -200,6 +209,7 @@ export type Motion = z.infer<typeof motionSchema>;
 export type Marker = z.infer<typeof markerSchema>;
 export type Transition = z.infer<typeof transitionSchema>;
 export type MediaRef = z.infer<typeof mediaRefSchema>;
+export type Still = NonNullable<ProjectDoc['stills']>[string];
 export type Bin = ProjectDoc['bins'][string];
 
 // ---------- пресеты ----------

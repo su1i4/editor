@@ -52,12 +52,8 @@ export function ColorField({ value, onDrag, onCommit, label, disabled }: Edit<st
   const t = useTranslations('look');
   const last = useRef(value);
   const pick = async () => {
-    try {
-      const { sRGBHex } = await new (window as unknown as { EyeDropper: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper().open();
-      onCommit(sRGBHex.toLowerCase());
-    } catch {
-      // передумали
-    }
+    const c = await pickColor();
+    if (c) onCommit(c);
   };
   return (
     <span className="flex items-center gap-1">
@@ -87,28 +83,43 @@ export function Slider({ value, onDrag, onCommit, label, min, max, step, disable
 type Point = { x: number; y: number };
 const STROKE = { all: 'stroke-text', red: 'stroke-[#ff6b5e]', green: 'stroke-[#5fd07a]', blue: 'stroke-[#6aa5ff]' } as const;
 
-/** Кривая до 16 точек (CC-12). Щелчок ставит точку, двойной щелчок убирает. */
-export function CurveField({ value, onDrag, onCommit, label, tone, disabled }: Omit<Edit<Point[]>, 'onCancel'> & { tone: keyof typeof STROKE }) {
+type Axis = 'hue' | 'luma' | 'sat';
+const RAINBOW = 'linear-gradient(to right, #ff4d4d, #ffff4d, #4dff4d, #4dffff, #4d4dff, #ff4dff, #ff4d4d)';
+const UNDER: Record<Axis, string> = { hue: RAINBOW, luma: 'linear-gradient(to right, #000, #fff)', sat: 'linear-gradient(to right, #808080, #ff3b3b)' };
+
+/** Кривая до 16 точек (CC-12, CC-13). Щелчок ставит точку, двойной щелчок убирает. */
+export function CurveField({ value, onDrag, onCommit, label, tone, axis, disabled }: Omit<Edit<Point[]>, 'onCancel'> & { tone: keyof typeof STROKE; axis?: Axis }) {
   const drag = useRef<{ i: number; now: Point[] } | null>(null);
   const S = 200;
-  const table = curveTable(value);
+  const H = axis ? 110 : S;
+  const loop = axis === 'hue';
+  const table = curveTable(value, loop);
+  // Края круга тона это одна точка. Пока внутри есть свои точки, она ничего не решает.
+  const idle = (p: Point) => loop && value.length > 2 && (p.x < 0.0001 || p.x > 0.9999);
   const at = (e: { clientX: number; clientY: number; currentTarget: Element }) => {
     const r = e.currentTarget.closest('svg')!.getBoundingClientRect();
     return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height)) };
   };
-  const place = (list: Point[], i: number, p: Point) => list.map((q, k) => (k !== i ? q : { x: Math.min((list[i + 1]?.x ?? 1.01) - 0.01, Math.max((list[i - 1]?.x ?? -0.01) + 0.01, p.x)), y: p.y }));
+  const near = (q: Point, p: Point) => !idle(q) && Math.hypot(q.x - p.x, (q.y - p.y) * (H / S)) < 0.06;
+  const place = (list: Point[], i: number, p: Point) => list.map((q, k) => {
+    if (k === i) return { x: Math.min((list[i + 1]?.x ?? 1.01) - 0.01, Math.max((list[i - 1]?.x ?? -0.01) + 0.01, axis && (i === 0 || i === list.length - 1) ? q.x : p.x)), y: p.y };
+    return loop && list.length === 2 ? { ...q, y: p.y } : q;
+  });
   return (
     <svg
-      viewBox={`0 0 ${S} ${S}`} role="img" aria-label={label} className={`aspect-square w-full max-w-56 touch-none rounded border border-line bg-bg ${disabled ? 'pointer-events-none opacity-50' : ''}`}
+      viewBox={`0 0 ${S} ${H}`} role="img" aria-label={label} className={`w-full max-w-72 touch-none rounded border border-line bg-bg ${disabled ? 'pointer-events-none opacity-50' : ''}`}
+      style={axis ? { backgroundImage: `linear-gradient(rgb(0 0 0 / .72), rgb(0 0 0 / .72)), ${UNDER[axis]}` } : undefined}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         const p = at(e);
-        let i = value.findIndex((q) => Math.hypot(q.x - p.x, q.y - p.y) < 0.06);
+        let i = value.findIndex((q) => near(q, p));
         let now = value;
         if (i < 0) {
           if (value.length >= 16 || value.some((q) => Math.abs(q.x - p.x) < 0.015)) return;
-          now = [...value, p].sort((a, b) => a.x - b.x);
-          i = now.indexOf(p);
+          // В кривых HSL точка встаёт на линию: щелчок сам по себе цвет не меняет.
+          const q = axis ? { x: p.x, y: table[Math.round(p.x * 255)]! } : p;
+          now = [...value, q].sort((a, b) => a.x - b.x);
+          i = now.indexOf(q);
         }
         e.currentTarget.setPointerCapture(e.pointerId);
         drag.current = { i, now };
@@ -116,15 +127,58 @@ export function CurveField({ value, onDrag, onCommit, label, tone, disabled }: O
       }}
       onPointerMove={(e) => { const d = drag.current; if (d) onDrag((d.now = place(d.now, d.i, at(e)))); }}
       onPointerUp={() => { const d = drag.current; drag.current = null; if (d && d.now !== value) onCommit(d.now); }}
-      onDoubleClick={(e) => { const p = at(e); const i = value.findIndex((q) => Math.hypot(q.x - p.x, q.y - p.y) < 0.06); if (i > 0 && i < value.length - 1) onCommit(value.filter((_, k) => k !== i)); }}
+      onDoubleClick={(e) => { const p = at(e); const i = value.findIndex((q) => near(q, p)); if (i > 0 && i < value.length - 1) onCommit(value.filter((_, k) => k !== i)); }}
     >
-      {[1, 2, 3].map((n) => <path key={n} d={`M${(n * S) / 4} 0V${S}M0 ${(n * S) / 4}H${S}`} className="stroke-line/60" />)}
-      <path d={`M0 ${S}L${S} 0`} className="stroke-line" />
-      <polyline points={Array.from(table, (y, i) => `${(i / 255) * S},${(1 - y) * S}`).join(' ')} className={`fill-none stroke-2 ${STROKE[tone]}`} />
-      {value.map((p, i) => <circle key={i} cx={p.x * S} cy={(1 - p.y) * S} r={5} className={`fill-bg stroke-2 ${STROKE[tone]}`} />)}
+      {[1, 2, 3].map((n) => <path key={n} d={`M${(n * S) / 4} 0V${H}M0 ${(n * H) / 4}H${S}`} className="stroke-line/60" />)}
+      <path d={axis ? `M0 ${H / 2}H${S}` : `M0 ${S}L${S} 0`} className="stroke-line" />
+      <polyline points={Array.from(table, (y, i) => `${(i / 255) * S},${(1 - y) * H}`).join(' ')} className={`fill-none stroke-2 ${STROKE[tone]}`} />
+      {value.map((p, i) => (idle(p) ? null : <circle key={i} cx={p.x * S} cy={(1 - p.y) * H} r={axis ? 4 : 5} className={`fill-bg stroke-2 ${STROKE[tone]}`} />))}
     </svg>
   );
 }
+
+/** Цветовое колесо (CC-14). Тянется мышью, с Shift точнее, двойной щелчок возвращает в середину. */
+export function WheelField({ value, onDrag, onCommit, onCancel, label, disabled }: Edit<Point>) {
+  const drag = useRef<{ x: number; y: number; from: Point; now: Point | null } | null>(null);
+  const inside = (p: Point): Point => { const [x, y] = [p.x - 0.5, p.y - 0.5]; const k = Math.max(1, Math.hypot(x, y) * 2); return { x: 0.5 + x / k, y: 0.5 + y / k }; };
+  return (
+    <div
+      role="slider" tabIndex={disabled ? -1 : 0} aria-label={label} aria-valuenow={Math.round(Math.hypot(value.x - 0.5, value.y - 0.5) * 200)} aria-valuemin={0} aria-valuemax={100} aria-valuetext={`${Math.round((value.x - 0.5) * 200)}, ${Math.round((0.5 - value.y) * 200)}`}
+      className={`relative aspect-square w-full max-w-28 touch-none rounded-full border border-line ${disabled ? 'opacity-50' : 'cursor-crosshair'}`}
+      style={{ backgroundImage: 'radial-gradient(closest-side, #2b2b2b 25%, rgb(43 43 43 / .55) 70%, rgb(43 43 43 / 0) 100%), conic-gradient(from 90deg, #e5484d, #c44fc4, #5b6ee1, #3fb8c9, #46a758, #d5b83c, #e5484d)' }}
+      onPointerDown={(e) => { if (disabled || e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, from: value, now: null }; }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        const k = (e.shiftKey ? 0.2 : 0.6) / e.currentTarget.clientWidth;
+        onDrag((d.now = inside({ x: d.from.x + (e.clientX - d.x) * k, y: d.from.y + (e.clientY - d.y) * k })));
+      }}
+      onPointerUp={() => { const d = drag.current; drag.current = null; if (d?.now) onCommit(d.now); }}
+      onPointerCancel={() => { drag.current = null; onCancel(); }}
+      onDoubleClick={() => !disabled && onCommit({ x: 0.5, y: 0.5 })}
+      onKeyDown={(e) => {
+        const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+        if (!by || disabled) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onCommit(inside({ x: value.x + by[0]! * 0.01, y: value.y + by[1]! * 0.01 }));
+      }}
+    >
+      <span className="pointer-events-none absolute inset-0 m-auto size-1 rounded-full bg-muted" />
+      <span className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-text bg-bg" style={{ left: `${value.x * 100}%`, top: `${value.y * 100}%` }} />
+    </div>
+  );
+}
+
+/** Взять цвет с экрана. null: передумали. */
+export async function pickColor(): Promise<string | null> {
+  try {
+    return (await new (window as unknown as { EyeDropper: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper().open()).sRGBHex.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+export const canPick = () => 'EyeDropper' in globalThis;
 
 export function EasingSelect({ value, onChange }: { value: Easing | null; onChange: (e: Easing) => void }) {
   const t = useTranslations('look');
