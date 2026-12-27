@@ -58,9 +58,10 @@ export function Dialog({ open, title, onClose, children, wide }: { open: boolean
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      onClose={onClose}
+      // React поднимает close вложенного окна к внешнему: закрылось бы и оно.
+      onClose={(e) => e.target === e.currentTarget && onClose()}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-      className={cx('m-auto rounded-lg', wide ? 'w-[min(56rem,calc(100vw-2rem))]' : 'w-[min(28rem,calc(100vw-2rem))]', 'border border-line bg-panel p-0 text-text backdrop:bg-black/60')}
+      className={cx('m-auto rounded-lg', wide ? 'w-[min(56rem,calc(100vw-2rem))]' : 'w-[min(28rem,calc(100vw-2rem))]', 'border border-line bg-panel p-0 text-left text-text backdrop:bg-black/60')}
     >
       {open && (
         <div className="grid gap-5 p-6">

@@ -249,7 +249,7 @@ function Highlight({ c, readOnly, put, speakers }: { c: CaptionStyle; readOnly: 
           <p className="text-xs text-muted">{t('activeHint')}</p>
         </>
       )}
-      {check(t('keywords'), !!keywords, (on) => put({ keywords: on ? { color: '#ffd54a', weight: 900 } : null }))}
+      {check(t('keywords'), !!keywords, (on) => put({ keywords: on ? { color: '#7ee081', weight: 900 } : null }))}
       {keywords && tint(t('keywordColor'), keywords.color, (color) => put({ keywords: { ...keywords, color } }))}
       {speakers.map((name) => <div key={name}>{tint(name, c.speakers?.[name] ?? '#ffffff', (color) => put({ speakers: { ...c.speakers, [name]: color } }))}</div>)}
     </>

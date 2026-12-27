@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "start": "python3 -m worker_ai ../api/.env",
     "test": "python3 -m pytest -q"
   }
 }

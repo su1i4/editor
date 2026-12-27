@@ -9,3 +9,6 @@ next-env.d.ts
 AGENTS.md
 apps/web/public/vision
 deploy/backups
+__pycache__/
+*.pyc
+.pytest_cache/

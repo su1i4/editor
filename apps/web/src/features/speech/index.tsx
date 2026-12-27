@@ -69,7 +69,7 @@ function Form({ project, files, all, onClose }: { project: Project; files: Media
   }
   return (
     <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void go(); }}>
-      <p>{t('about', { files: list.length, minutes: list.reduce((n, r) => n + (r.duration ? minutesOf(r.duration) : 0), 0) })}</p>
+      <p>{t('about', { files: list.length, minutes: minutesOf(list.reduce((n, r) => n + (r.duration ?? 0), 0)) })}</p>
       {files.length > 0 && all.length > files.length && <label className="flex items-center gap-2"><input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} className="size-4 accent-accent" />{t('everyFile', { count: all.length })}</label>}
       <SelectField label={t('language')} value={language} onChange={(e) => setLanguage(e.target.value as typeof language)}>
         {(['auto', ...SPEECH_LANGUAGES] as const).map((l) => <option key={l} value={l}>{t(`languages.${l}`)}</option>)}
@@ -94,7 +94,8 @@ function Form({ project, files, all, onClose }: { project: Project; files: Media
 export function SpeechJobs({ project, refs, readOnly }: { project: Project; refs: Readonly<Record<string, MediaRef>>; readOnly: boolean }) {
   const t = useTranslations('speech');
   const client = useQueryClient();
-  const jobs = useSpeech(project.id).data?.jobs.filter((j) => speechBusy(j) || j.status === 'failed') ?? [];
+  // Отказ часовой давности уже никому не новость.
+  const jobs = useSpeech(project.id).data?.jobs.filter((j) => speechBusy(j) || (j.status === 'failed' && Date.now() - Date.parse(j.createdAt) < 3600_000)) ?? [];
   if (!jobs.length) return null;
   const name = (j: AiJob) => Object.values(refs).find((r) => r.assetId === j.assetId)?.name ?? '';
   return (
@@ -102,7 +103,7 @@ export function SpeechJobs({ project, refs, readOnly }: { project: Project; refs
       {jobs.map((j) => (
         <li key={j.id} className="flex items-center gap-2 px-3 py-1.5">
           <span className="min-w-0 flex-1 truncate" title={name(j)}>{name(j)}</span>
-          {j.status === 'failed' ? <span className="text-bad">{t(`errors.${j.error ?? 'SPEECH_FAILED'}`)}</span> : (
+          {j.status === 'failed' ? <span className={j.error === 'NO_SPEECH' || j.error === 'NO_AUDIO' ? 'text-muted' : 'text-bad'}>{t(`errors.${j.error ?? 'SPEECH_FAILED'}`)}</span> : (
             <>
               <progress value={j.progress} max={1} aria-label={t('progress')} className="h-1.5 w-20 accent-accent" />
               <span className="w-9 text-right text-muted tabular-nums">{j.status === 'queued' ? '…' : `${Math.round(j.progress * 100)}%`}</span>

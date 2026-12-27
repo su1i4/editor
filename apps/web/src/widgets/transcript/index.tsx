@@ -148,17 +148,18 @@ export function TranscriptPanel({ project, readOnly }: { project: Project; readO
             >
               <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
                 {!readOnly && paragraphs.length > 1 && (
-                  <button
-                    type="button" draggable aria-label={t('drag')} title={t('drag')} className="grid h-7 w-5 cursor-grab place-items-center rounded text-muted hover:bg-raised"
+                  // Не button: Firefox кнопки не перетаскивает.
+                  <span
+                    role="button" tabIndex={0} draggable aria-label={t('drag')} title={t('drag')} className="grid h-7 w-5 cursor-grab place-items-center rounded text-muted hover:bg-raised"
                     onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); setDrag(n); }} onDragEnd={() => { setDrag(null); setDrop(null); }}
                     onKeyDown={(e) => { const by = { ArrowUp: -1, ArrowDown: 2 }[e.key]; if (by && n + by >= 0 && n + by <= paragraphs.length) { e.preventDefault(); e.stopPropagation(); move(n, n + by); } }}
-                  ><svg viewBox="0 0 8 12" className="h-3 fill-current" aria-hidden><path d="M1 1h2v2H1zm4 0h2v2H5zM1 5h2v2H1zm4 0h2v2H5zM1 9h2v2H1zm4 0h2v2H5z" /></svg></button>
+                  ><svg viewBox="0 0 8 12" className="h-3 fill-current" aria-hidden><path d="M1 1h2v2H1zm4 0h2v2H5zM1 5h2v2H1zm4 0h2v2H5zM1 9h2v2H1zm4 0h2v2H5z" /></svg></span>
                 )}
               </div>
               <div>
                 {(many || n === 0 || p.start - paragraphs[n - 1]!.end > 720_000) && (
                   <p className="flex select-none items-baseline gap-2 text-xs text-muted">
-                    {many && <input key={voice(p)} aria-label={t('voiceName')} defaultValue={voice(p)} disabled={readOnly} maxLength={200} onBlur={(e) => rename(p, e.target.value === t('voice', { n: p.speaker + 1 }) ? '' : e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); }} className="w-32 rounded bg-transparent font-medium text-text hover:bg-raised focus:bg-bg" />}
+                    {many && <input key={voice(p)} aria-label={t('voiceName')} defaultValue={voice(p)} disabled={readOnly} maxLength={200} onBlur={(e) => rename(p, e.target.value === t('voice', { n: p.speaker + 1 }) ? '' : e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); }} className="max-w-60 min-w-12 rounded bg-transparent font-medium [field-sizing:content] text-text hover:bg-raised focus:bg-bg" />}
                     <span className="tabular-nums">{formatTimecode(p.start, sequence.fps)}</span>
                   </p>
                 )}

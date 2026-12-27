@@ -63,7 +63,7 @@ function Form({ project, onClose, onMade }: Omit<Props, 'open'>) {
       sequenceId: sequence.id, language, name: language.toUpperCase(),
       style: {
         rules, ...(old.length ? {} : { margin: Math.max(look.margin, look.dock === 'top' ? zone.top : zone.bottom), style: { ...look.style, size: tall ? 4 : look.style.size } }),
-        ...(active && !look.active ? { active: { color: '#ffd54a', box: null, scale: tall ? 1.1 : 1 } } : {}), ...(keys && !look.keywords ? { keywords: { color: '#ffd54a', weight: 900 } } : {}),
+        ...(active && !look.active ? { active: { color: '#ffd54a', box: null, scale: tall ? 1.1 : 1 } } : {}), ...(keys && !look.keywords ? { keywords: { color: '#7ee081', weight: 900 } } : {}),
       },
       cues: cues.map((c) => ({ start: c.start, end: c.end, text: c.text, words: c.words, ...(voices ? { speaker: nameOf(c) } : {}), ...(keys ? { keys: keywordsOf(c.text) } : {}) })),
     }));

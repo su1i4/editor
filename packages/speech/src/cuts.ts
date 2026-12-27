@@ -70,9 +70,11 @@ export function pausesOf(seq: Sequence, words: readonly Said[], transcripts: Tra
   const known = (i: (typeof heard)[number]) => !!(i.mediaRefId && transcripts[i.mediaRefId]);
   const place = (list: typeof heard) => union(list.map((i) => ({ from: i.start, to: endOf(i) })));
   const loud = union([...words, ...voiceOn(seq, transcripts), ...place(heard.filter((i) => !known(i)))]);
-  return subtract(place(heard.filter(known)), loud).filter((g) => g.to - g.from >= o.min).flatMap((g) => {
-    // Тишину делим поровну между краями. В самом начале и в самом конце ролика оставляем половину.
-    const [head, tail] = [g.from === 0 ? 0 : o.keep / 2, o.keep / 2];
+  const covered = place(heard.filter(known));
+  const [starts, ends] = [new Set(covered.map((x) => x.from)), new Set(covered.map((x) => x.to))];
+  return subtract(covered, loud).filter((g) => g.to - g.from >= o.min).flatMap((g) => {
+    // Тишину делим поровну между краями. У края материала её оставляем только со стороны слов, иначе от клипа останется обрывок.
+    const [head, tail] = [starts.has(g.from) ? 0 : o.keep / 2, ends.has(g.to) ? 0 : o.keep / 2];
     const [from, to] = [Math.ceil((g.from + head) / step) * step, Math.floor((g.to - tail) / step) * step];
     return to > from ? [{ from, to, whole: g.to - g.from }] : [];
   });
