@@ -121,6 +121,26 @@ export class AudioMixer {
   }
 
   /** Декодирует начало заранее, чтобы старт не ждал. */
+  /**
+   * Первый звук включает в Chrome значок динамика на вкладке. На холодном кеше шейдеров это останавливает видеокарту
+   * на 150 мс, и ролик начинается с рывка. Поэтому значок включаем заранее: 30 Гц на −57 дБ, такой звук не слышен.
+   */
+  async wake(): Promise<void> {
+    await this.unlock();
+    const ctx = this.ctx!;
+    const [tone, gain] = [ctx.createOscillator(), ctx.createGain()];
+    tone.frequency.value = 30;
+    const at = ctx.currentTime + 0.02;
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(0.002, at + 0.05);
+    gain.gain.setValueAtTime(0.002, at + 0.3);
+    gain.gain.linearRampToValueAtTime(0, at + 0.35);
+    tone.connect(gain).connect(ctx.destination);
+    tone.start(at);
+    tone.stop(at + 0.36);
+    tone.onended = () => gain.disconnect();
+  }
+
   async prepare(scene: Scene, tick: Tick, rate = 1): Promise<(at: number) => void> {
     this.stop();
     const ctx = this.ctx!;

@@ -144,9 +144,11 @@ const bench = {
   },
   /** Сколько миллисекунд стоит каждый эффект на кадре 1080p (FX-04). */
   /** Самая первая игра после запуска Chrome. idle: сколько человек смотрел на открытый проект до нажатия. */
-  async first(o: { idle: number; seconds: number }) {
+  async first(o: { idle: number; seconds: number; mute?: boolean; wake?: boolean }) {
     await open();
-    use(makeProject('basic'));
+    const scene = use(makeProject('basic'));
+    if (o.mute) player.setScene({ ...scene, audio: [] });
+    if (o.wake) await player.mixer.wake();
     player.setUseProxy(false);
     await player.seek(0, false);
     await wait(o.idle);

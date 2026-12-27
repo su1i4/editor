@@ -22,7 +22,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 const TYPES: Record<string, string> = { '.js': 'text/javascript', '.ts': 'text/javascript', '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.ttf': 'font/ttf' };
 /** Иконка вкладки, как у настоящего сайта. */
-let icon = true;
+const icon = true;
 const server = createServer((q, r) => {
   r.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   r.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
@@ -148,16 +148,16 @@ function busy(trace: Uint8Array): string[] {
 if (MODE === 'first') {
   // macOS помнит собранные шейдеры между запусками. Стираем: у человека первый раз всегда холодный.
   const cache = platform() === 'darwin' ? execFileSync('getconf', ['DARWIN_USER_CACHE_DIR']).toString().trim() : '';
-  for (let i = 0; i < RUNS * 2 + 2; i++) {
-    const idle = i % 4 < 2 ? 0 : 2500;
-    icon = i % 2 === 1;
+  for (let i = 0; i < RUNS * 3; i++) {
+    const idle = 2500;
+    const how = ['как есть', 'без звука', 'со значком заранее'][i % 3]!;
     if (cache) for (const d of readdirSync(cache).filter((x) => /chrome|metal/i.test(x))) { if (i < 2) say(`кеш: ${d}`); rmSync(path.join(cache, d), { recursive: true, force: true }); }
     await part(`Первая игра, пауза ${idle}`, () => session(async (call, _browser, page) => {
       const traced = i < 6;
       if (traced) await page.tracing.start({ categories: ['toplevel', 'gpu', 'gpu.dawn', 'media', 'viz', 'devtools.timeline', 'blink.user_timing', 'v8', 'loading', 'cc'] });
-      const r = await call('first', { idle, seconds: 3 });
+      const r = await call('first', { idle, seconds: 3, mute: i % 3 === 1, wake: i % 3 === 2 });
       const show = (x: { dropped: object; places: object; lostPercent: number }) => JSON.stringify([x.dropped, x.places]);
-      say(`пауза ${idle}, иконка ${icon ? 'есть' : 'нет'}: первая ${show(r.first)}, вторая ${show(r.second)}`);
+      say(`${how}: первая ${show(r.first)}, вторая ${show(r.second)}`);
       if (traced) for (const l of busy((await page.tracing.stop())!)) console.log(`   ${l}`);
     }));
   }
