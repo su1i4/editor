@@ -116,7 +116,7 @@ const bench = {
     await open();
     return { h264_4k: await decoder('cam1'), h264_1080: await decoder('hd'), h264_proxy: await decoder('cam1.proxy'), hevc10_4k: await decoder('hevc') };
   },
-  async playback(o: { kind: 'basic' | 'main'; proxy: boolean; seconds: number }) {
+  async playback(o: { kind: 'basic' | 'main' | 'cold'; proxy: boolean; seconds: number }) {
     await open();
     use(makeProject(o.kind));
     player.setUseProxy(o.proxy);

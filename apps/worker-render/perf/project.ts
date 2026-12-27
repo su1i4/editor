@@ -8,8 +8,9 @@ type Cmd = Parameters<typeof execute>[1];
 /**
  * Ролик для замера собран теми же командами, что и в редакторе.
  * basic: один слой 1080p, минимум из раздела 27. main: 3 видеослоя, цвет, размытие, титр, переход и обработанный звук.
+ * cold: каждые две секунды новый эффект и новый переход, которых ещё не было на экране.
  */
-export function makeProject(kind: 'basic' | 'main', blocks = 1): ProjectDoc {
+export function makeProject(kind: 'basic' | 'main' | 'cold', blocks = 1): ProjectDoc {
   let doc = createProjectDoc({ sequenceName: 'Замер', preset: 'youtube1080', frameRate: '30' });
   const sequenceId = doc.sequenceOrder[0]!;
   let n = 0;
@@ -34,6 +35,14 @@ export function makeProject(kind: 'basic' | 'main', blocks = 1): ProjectDoc {
   if (kind === 'basic') {
     put('V1', 'hd', 0, 0, BLOCK);
     put('A1', 'hd', 0, 0, BLOCK);
+    return doc;
+  }
+  if (kind === 'cold') {
+    const looks = ['curves', 'vhs', 'glow', 'kaleidoscope', 'halftone', 'neon', 'crt', 'clarity', 'polar', 'sketch'];
+    const cuts = ['film', 'push', 'whip', 'spin', 'page', 'glitch', 'ink', 'clock', 'filmBurn'];
+    for (let i = 0; i < 10; i++) { put('V1', i % 2 ? 'hd' : 'cam1', i * 2, 1 + i, 2); effect(on('V1', i * 2), looks[i]!, {}); }
+    put('A1', 'hd', 0, 0, BLOCK);
+    cuts.forEach((type, i) => run(addTransition, { cuts: [{ trackId: track('V1'), fromItemId: on('V1', i * 2)[0], toItemId: on('V1', i * 2 + 2)[0] }], type, duration: S / 2, align: 'center', missing: 'repeat' }));
     return doc;
   }
   for (let b = 0; b < blocks; b++) {

@@ -132,6 +132,7 @@ if (MODE === 'long') {
     runs.push(await session(async (call, browser) => ({
       basic: await part('1080p, один слой', () => call('playback', { kind: 'basic', proxy: false, seconds: Math.min(8, PLAY) })),
       main: await part('3 слоя, прокси', () => call('playback', { kind: 'main', proxy: true, seconds: PLAY })),
+      cold: await part('Новые эффекты и переходы', () => call('playback', { kind: 'cold', proxy: true, seconds: PLAY })),
       original: await part('3 слоя, оригинал 4K', () => call('playback', { kind: 'main', proxy: false, seconds: Math.min(12, PLAY) })),
       response: await part('Старт и перемотка', () => call('response', { starts: Number(process.env.STARTS ?? 10), seeks: Number(process.env.SEEKS ?? 30) })),
       export: await part('Экспорт', () => call('export', { seconds: Number(process.env.EXPORT ?? 10) })),
@@ -173,6 +174,8 @@ function finish(stop = '') {
       ['из них декодер', 'main.dropped.decoder', 0, '', null], ['из них видеокарта', 'main.dropped.gpu', 0, '', null], ['из них поток', 'main.dropped.thread', 0, '', null],
       ['видеокарта на кадр, мс, медиана', 'main.gpuMsMedian', 1, 'до 33', 33], ['видеокарта на кадр, мс, p95', 'main.gpuMsP95', 1, '', null],
       ['уход картинки от звука, мс', 'main.driftMs', 1, 'до 20', 20],
+      ['Каждые 2 с новый эффект и переход, потеря, %', 'cold.lostPercent', 2, 'до 0,5', 0.5],
+      ['из них видеокарта', 'cold.dropped.gpu', 0, '', null], ['из них поток', 'cold.dropped.thread', 0, '', null],
       ['3 слоя из оригиналов 4K, потеря кадров, %', 'original.lostPercent', 2, 'для сведения', null],
       ['Старт, p95, мс', 'response.start.p95', 0, 'до 150', 150],
       ['Перемотка по прокси, p95, мс', 'response.proxy.p95', 0, 'до 100', 100],
@@ -188,7 +191,7 @@ function finish(stop = '') {
       const mid = ok[Math.floor(ok.length / 2)];
       lines.push(`| ${name} | ${xs.map((x) => n(x, digits)).join(' | ')} | ${n(mid, digits)} | ${goal} | ${max === null ? '' : mid !== undefined && ok.length === runs.length && mid <= max ? 'да' : '**нет**'} |`);
     }
-    lines.push('', 'Где терялись кадры (секунда ролика и причина, первый замер):', '', `\`${JSON.stringify(at(runs[0], 'main.places') ?? {})}\``, '');
+    lines.push('', 'Где терялись кадры (секунда ролика и причина):', '', ...runs.flatMap((r, i) => ['basic', 'main', 'cold', 'original'].map((k) => `- замер ${i + 1}, ${k}: \`${JSON.stringify(at(r, `${k}.places`) ?? {})}\``)), '');
     const errors = runs.flatMap((r, i) => Object.entries(r).filter(([, v]) => (v as { error?: string } | null)?.error).map(([k, v]) => `- замер ${i + 1}, ${k}: ${(v as { error: string }).error}`));
     if (errors.length) lines.push('## Ошибки', '', ...errors, '');
   }
@@ -203,4 +206,5 @@ function finish(stop = '') {
   writeFileSync(path.join(outDir, 'bench.json'), JSON.stringify(report, null, 1));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   console.log(text);
+  console.log(`JSON ${JSON.stringify(report)}`);
 }
