@@ -156,3 +156,10 @@ Workflow «Замер движка» (`.github/workflows/bench.yml`) запус�
 1. Склонируйте репозиторий, затем `cp deploy/.env.staging.example deploy/.env.staging` и заполните его.
 2. Скопируйте `deploy/apache-staging.conf` в `/etc/apache2/sites-available`, замените адрес, включите сайт и выпустите сертификат через certbot.
 3. Запустите `./deploy/staging.sh`. Он же обновляет версию и перед этим сохраняет копию базы в `deploy/backups`.
+
+Месту на диске нужен запас: образы вместе с кешем сборки занимают около 15 ГБ. Старый кеш убирает `docker builder prune`.
+
+Проверка сервера одной командой: `node deploy/smoke.mjs https://staging.example.kg`. Она регистрируется, выгружает ролик, ждёт обработку,
+экспортирует на сервере и проверяет готовый файл. Перед ней нужны `pnpm install` и `pnpm turbo run build --filter=@editor/timeline...`.
+
+CI запускается руками или отправкой в ветку `ci/run`. Он гоняет все тесты и репетицию этого раздела в Docker, только вместо R2 стоит SeaweedFS.
