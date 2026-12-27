@@ -50,3 +50,6 @@ export const formatVtt = (cues: readonly Cue[]): string => {
   const safe = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return ['WEBVTT', '', ...clean(cues).flatMap((c) => [`${stamp(c.start, false)} --> ${stamp(c.end, false)}`, `${c.speaker ? `<v ${safe(c.speaker)}>` : ''}${safe(c.text)}`, ''])].join('\n');
 };
+
+/** Слова текста и где они в нём стоят. Слово это всё между пробелами. */
+export const tokensOf = (content: string): { text: string; from: number; to: number }[] => [...content.matchAll(/\S+/gu)].map((m) => ({ text: m[0], from: m.index, to: m.index + m[0].length }));

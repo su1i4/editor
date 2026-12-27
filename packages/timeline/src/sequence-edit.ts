@@ -1,4 +1,5 @@
 import { clipTimeOf, frameDuration, mapKeys, sourceOffset, usedTicks, type Item, type ProjectDoc, type Sequence, type Tick, type Track } from '@editor/schema';
+import { cutWords } from './caption-words.js';
 import { refuse, type Context } from './command.js';
 
 export const endOf = (i: Pick<Item, 'start' | 'duration'>): Tick => i.start + i.duration;
@@ -14,6 +15,7 @@ export function retime(i: Item, f: (t: Tick) => Tick): Item {
   return {
     ...i, motion: mapKeys(i.motion, g), opacity: mapKeys(i.opacity, g), effects: mapKeys(i.effects, g), masks: mapKeys(i.masks, g), time: mapKeys(i.time, g),
     ...(i.audio ? { audio: mapKeys(i.audio, g) } : {}), ...(i.trackers ? { trackers: mapKeys(i.trackers, g) } : {}),
+    ...(i.caption?.words ? { caption: { ...i.caption, words: i.caption.words.map(([a, b]): [Tick, Tick] => [g(a), g(b)]) } } : {}),
   };
 }
 
@@ -150,6 +152,14 @@ export class SequenceEdit {
       this.repoint.set(i.id, right.id);
       return this.put(right);
     }
+    // У реплики с временем слов каждая половина забирает свои слова.
+    if (i.caption?.words) {
+      right.caption = cutWords(right.caption!, 0, Infinity);
+      const left = this.cutTail(i, endOf(i) - at);
+      this.put({ ...left, caption: cutWords(i.caption, -Infinity, at - i.start) });
+      this.repoint.set(i.id, right.id);
+      return this.put(right);
+    }
     // Затухания остаются на своих краях.
     if (i.audio) {
       right.audio = { ...i.audio, fadeIn: 0 };
@@ -169,8 +179,12 @@ export class SequenceEdit {
         if (!right) continue;
         part = right;
       }
-      if (endOf(part) > to) this.put(this.cutHead(part, to - part.start));
-      else this.remove(part);
+      if (endOf(part) > to) {
+        const rest = this.cutHead(part, to - part.start);
+        this.put(rest.caption?.words ? { ...rest, caption: cutWords(rest.caption, 0, Infinity) } : rest);
+      } else this.remove(part);
+      // Вырезали все слова: пустой реплике на дорожке делать нечего.
+      if (i.caption?.words) for (const x of [i.id, part.id]) { const half = this.find(x); if (half?.caption && !half.caption.content) this.remove(half); }
     }
   }
 
@@ -193,7 +207,9 @@ export class SequenceEdit {
     return { room, blocker };
   }
 
-  shift(at: Tick, by: Tick, trackIds: string[], o: { skip?: ReadonlySet<string>; strict?: boolean } = {}): void {
+  /** Звук бывает подрезан мимо кадра, а картинка обязана стоять по кадрам: сдвиг всегда целыми, влево не дальше, чем просили. */
+  shift(at: Tick, wanted: Tick, trackIds: string[], o: { skip?: ReadonlySet<string>; strict?: boolean } = {}): void {
+    const by = Math.ceil(wanted / this.step - 1e-9) * this.step;
     if (!by) return;
     for (const t of trackIds) {
       const list = this.on(t).map((i) => {

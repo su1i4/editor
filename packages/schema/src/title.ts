@@ -158,6 +158,14 @@ export const captionStyleSchema = z.object({
   dock: z.enum(['top', 'center', 'bottom']),
   /** Отступ от края, в процентах высоты кадра. */
   margin: z.number().min(0).max(50),
+  /** TX-23. Слово, которое звучит сейчас: цвет, плашка под ним, насколько оно крупнее. */
+  active: z.object({ color: hex, box: hex.nullable(), scale: z.number().min(1).max(2) }).optional(),
+  /** Как выглядят выделенные слова. */
+  keywords: z.object({ color: hex, weight: z.int().min(1).max(1000).optional() }).optional(),
+  /** Цвет текста по говорящему. */
+  speakers: z.record(z.string().max(200), hex).optional(),
+  /** TX-22. Свои правила читаемости. Без них действуют правила по форме кадра. gap в кадрах. */
+  rules: z.object({ chars: z.int().min(5).max(200), lines: z.int().min(1).max(6), minSeconds: z.number().min(0).max(10), speed: z.number().min(5).max(60), gap: z.int().min(0).max(50) }).optional(),
 });
 export type CaptionStyle = z.infer<typeof captionStyleSchema>;
 export const defaultCaptionStyle = (): CaptionStyle => ({

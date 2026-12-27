@@ -2,7 +2,7 @@ import { at, call, draw, effect, H, mean, picture, W, type Art, type LayerIn } f
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { defaultGraphic, defaultShape, defaultText, IN_PRESET_KEYS, LOOP_PRESET_KEYS, loopAnim, presetAnim, solid, type Graphic, type InPresetKey, type LoopPresetKey, type ShapeKind, type TextBlock, type TextStyle } from '@editor/schema';
+import { defaultCaptionStyle, defaultGraphic, defaultShape, defaultText, IN_PRESET_KEYS, LOOP_PRESET_KEYS, loopAnim, presetAnim, solid, type CaptionStyle, type Graphic, type InPresetKey, type LoopPresetKey, type ShapeKind, type TextBlock, type TextStyle } from '@editor/schema';
 
 const golos = readFileSync(new URL('../../../../packages/storage/fonts/GolosText.ttf', import.meta.url)).toString('base64');
 const BLUE = picture(W, H, () => [30, 60, 120]);
@@ -108,4 +108,38 @@ test('титр как обычный клип: движение, эффекты,
   const one = bounds(await shot(cap('Первая')));
   const both = bounds(keep('два языка', await shot([cap('Первая'), cap('Биринчи')])));
   assert.ok(one.y1 < H - 10 && one.y0 > H * 0.75 && both.y0 < one.y0 - 15, JSON.stringify([one, both]));
+});
+
+test('слово, которое звучит, меняет цвет, растёт и встаёт на плашку, соседи стоят на месте', { timeout: 60_000 }, async () => {
+  const seq = { width: W, height: H };
+  const style = { ...defaultCaptionStyle(), dock: 'center' as const, style: { ...defaultCaptionStyle().style, size: 13 }, decor: [], width: 90 };
+  // «Кое-что» может порваться на две строки, счёт слов от этого не сбивается.
+  const words: [number, number][] = [[0, 100_000], [100_000, 200_000], [200_000, 300_000], [500_000, 600_000]];
+  const say = (more: Partial<CaptionStyle>, own: object = {}): LayerIn => ({ look: { kind: 'graphic' }, duration: 700_000, caption: [{ content: 'раз два-двадва три\nчетыре', language: 'ru', words, ...own }, { ...style, ...more }, seq] });
+  const red = (c: number[]) => c[0]! > 180 && c[1]! < 70 && c[2]! < 70;
+  const active = { color: '#ff2020', box: null, scale: 1 };
+  const plain = await shot(say({}), 50_000);
+  const all = bounds(plain);
+  const seen: ReturnType<typeof bounds>[] = [];
+  for (const [i, tick] of [50_000, 150_000, 250_000, 550_000].entries()) {
+    const b = keep(`караоке ${i}`, await shot(say({ active }), tick));
+    const r = bounds(b, red);
+    seen.push(r);
+    assert.ok(r.n > 60, `слово ${i}: ${r.n}`);
+    const both = bounds(b, (c) => isBright(c) || red(c));
+    assert.ok(Math.abs(both.x0 - all.x0) <= 1 && Math.abs(both.x1 - all.x1) <= 1 && Math.abs(both.y1 - all.y1) <= 1, 'раскладка не прыгает');
+  }
+  assert.ok(seen[0]!.x1 < seen[1]!.x1 && seen[3]!.y0 > seen[0]!.y1, JSON.stringify(seen));
+  // В длинной паузе не горит ничего, до первого слова тоже.
+  assert.equal(bounds(await shot(say({ active }), 400_000), red).n, 0);
+  const big = bounds(await shot(say({ active: { ...active, scale: 1.3 } }), 50_000), red);
+  assert.ok((big.x1 - big.x0) / (seen[0]!.x1 - seen[0]!.x0) > 1.2);
+  const chip = keep('плашка', await shot(say({ active: { color: '#ffffff', box: '#ff2020', scale: 1 } }), 50_000));
+  assert.ok(bounds(chip, red).n > seen[0]!.n * 1.3);
+  // Текст поправили, а время слов осталось старым: подсветки нет, но субтитр на месте.
+  assert.equal(bounds(await shot(say({ active }, { content: 'другой текст' }), 50_000), red).n, 0);
+  const marked = keep('ключевое слово', await shot(say({ keywords: { color: '#ff2020', weight: 900 } }, { keys: [3] }), 50_000));
+  assert.ok(bounds(marked, red).n > 60 && bounds(marked, red).y0 > seen[0]!.y1);
+  const voice = await shot(say({ speakers: { 'Айбек': '#ff2020' } }, { speaker: 'Айбек' }), 50_000);
+  assert.ok(bounds(voice, red).n > 400 && bounds(voice, (c) => c[1]! > 200).n === 0);
 });

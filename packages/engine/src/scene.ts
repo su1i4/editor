@@ -63,6 +63,12 @@ export type Art = {
   graphic: Graphic;
   /** Субтитр прижат к краю кадра. margin в процентах высоты. */
   dock?: { side: 'top' | 'center' | 'bottom'; margin: number };
+  /** Караоке (TX-23): слово, которое звучит, рисуется из lit. words: время слов от начала слоя, scale: насколько оно крупнее. */
+  spell?: { words: readonly (readonly [Tick, Tick])[]; lit: Art; scale: number };
+  /** Слова рисуются по отдельности: у lit, чтобы показать одно из них. */
+  byWord?: boolean;
+  /** Плашка под каждым словом. Её видно только в lit. */
+  chip?: { color: string; padX: number; padY: number; radius: number };
 };
 
 export type Layer = Span & {

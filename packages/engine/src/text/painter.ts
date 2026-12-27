@@ -44,7 +44,7 @@ fn pick(q: vec2f, uv: vec4f) -> vec4f {
   return c * e.x * e.y * v.k.x;
 }`;
 
-type Kept = { key: string; plan: Plan; px: number; sheetKey: string; sheet: Sheet | null; texture: GPUTexture | null; bind: GPUBindGroup | null; used: number };
+type Kept = { key: string; plan: Plan; unit: number; phase: { x: number; y: number }; px: number; sheetKey: string; sheet: Sheet | null; texture: GPUTexture | null; bind: GPUBindGroup | null; used: number };
 const UNITS: AnimUnit[] = ['letter', 'word', 'line', 'block'];
 
 /** Рисует титры и фигуры на видеокарте: буквы один раз попадают в лист, дальше каждый кадр двигает готовые картинки. */
@@ -63,12 +63,12 @@ export class ArtPainter {
     const { art } = layer;
     if (!art || (art.text && !this.book)) return null;
     let key = this.keys.get(art);
-    if (!key) this.keys.set(art, (key = JSON.stringify([art.text, art.shape, art.graphic.decor, art.graphic.plate, Object.values(art.graphic.anim).map((a) => a?.unit)])));
+    if (!key) this.keys.set(art, (key = JSON.stringify([art.text, art.shape, art.graphic.decor, art.graphic.plate, art.chip, !!art.spell, art.byWord, Object.values(art.graphic.anim).map((a) => a?.unit)])));
     const full = `${unit}/${art.text ? this.book!.version : 0}/${key}`;
     let k = this.kept.get(layer.id);
     if (k?.key !== full) {
       k?.texture?.destroy();
-      k = { key: full, plan: planArt(art, this.book!, unit), px: 0, sheetKey: '', sheet: null, texture: null, bind: null, used: 0 };
+      k = { key: full, plan: planArt(art, this.book!, unit), unit, phase: { x: 0, y: 0 }, px: 0, sheetKey: '', sheet: null, texture: null, bind: null, used: 0 };
       this.kept.set(layer.id, k);
     }
     k.used = this.frame;
@@ -82,7 +82,7 @@ export class ArtPainter {
     const name = `${px}/${phase.x}/${phase.y}`;
     if (k.sheetKey === name) return k;
     k.texture?.destroy();
-    Object.assign(k, { sheetKey: name, px, sheet: rasterArt(layer.art!, k.plan, unit, px, phase), texture: null, bind: null });
+    Object.assign(k, { sheetKey: name, px, phase, sheet: rasterArt(layer.art!, k.plan, unit, px, phase), texture: null, bind: null });
     if (k.sheet) {
       const { width, height } = k.sheet.canvas;
       k.texture = this.device.createTexture({ size: [width, height], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
@@ -117,12 +117,30 @@ export class ArtPainter {
 
   /** place: из точек кадра от середины блока в координаты прохода. */
   draw(pass: GPURenderPassEncoder, k: Kept, layer: Layer, t: Tick, place: Matrix, opacity: number): void {
+    const spell = layer.art?.spell;
+    const now = spell ? spokenAt(spell.words, t) : -1;
+    this.lay(pass, k, layer, t, place, opacity, now < 0 ? null : (word) => k.plan.tokens![word] !== now);
+    if (!spell || now < 0) return;
+    // Та же раскладка в другом цвете: слово встаёт точно на своё место.
+    const lit = this.prepare({ ...layer, id: `${layer.id}/lit`, art: spell.lit }, k.unit, k.px, k.phase);
+    if (!lit) return;
+    k.plan.tokens!.forEach((token, word) => {
+      const box = k.plan.boxes.word[word];
+      if (token !== now || !box) return;
+      const [cx, cy, s] = [box.x + box.width / 2, box.y + box.height / 2, spell.scale];
+      this.lay(pass, lit, { ...layer, art: spell.lit }, t, times(place, [s, 0, 0, s, cx - s * cx, cy - s * cy]), opacity, (w) => w === word);
+    });
+  }
+
+  private lay(pass: GPURenderPassEncoder, k: Kept, layer: Layer, t: Tick, place: Matrix, opacity: number, only: ((word: number) => boolean) | null): void {
     if (!k.sheet || !k.bind) return;
     const { canvas, cells } = k.sheet;
     const data = new Float32Array(cells.length * FLOATS);
     let n = 0;
     const seen = new Map<string, ReturnType<typeof stand>>();
     for (const c of cells) {
+      // Подложка всего титра ни к какому слову не относится: у неё word = -1.
+      if (only && c.place.word >= 0 && !only(c.place.word)) continue;
       const name = UNITS.map((u) => c.place[u]).join();
       let s = seen.get(name);
       if (!s) seen.set(name, (s = stand(layer, k.plan, c, t)));
@@ -154,6 +172,14 @@ export class ArtPainter {
     for (const k of this.kept.values()) k.texture?.destroy();
     this.kept.clear();
   }
+}
+
+/** Номер слова, которое звучит. В короткой паузе горит прошлое слово, в длинной никакое. */
+export function spokenAt(words: readonly (readonly [Tick, Tick])[], t: Tick): number {
+  const i = words.findLastIndex(([from]) => from <= t);
+  if (i < 0) return -1;
+  const next = words[i + 1];
+  return t < words[i]![1] || (next && next[0] - words[i]![1] < 120_000) ? i : -1;
 }
 
 const BOUND = 1e6;

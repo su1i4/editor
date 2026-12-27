@@ -25,7 +25,7 @@ type Row = {
 
 const SELECT = `
   SELECT a.id, a.workspace_id, a.name, a.size, a.kind, a.status, a.error_code, a.meta,
-         (SELECT j.progress FROM jobs j WHERE j.ref_id = a.id ORDER BY j.created_at DESC LIMIT 1) AS progress,
+         (SELECT j.progress FROM jobs j WHERE j.ref_id = a.id AND j.type = 'media' ORDER BY j.created_at DESC LIMIT 1) AS progress,
          max(d.storage_key) FILTER (WHERE d.kind = 'poster') AS "posterKey",
          max(d.storage_key) FILTER (WHERE d.kind = 'proxy') AS "proxyKey",
          max(d.storage_key) FILTER (WHERE d.kind = 'waveform') AS "waveKey",

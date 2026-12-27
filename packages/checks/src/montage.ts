@@ -109,20 +109,34 @@ const captionSync: Rule = ({ seq, words, heard, inside }) => {
     return near && first && (off > 200 * MS || off < -500 * MS) ? [{ rule: 'CH-06', key: 'captionShift', level: 'warn', strict: 'stop', at: i.start, itemId: i.id, values: { ms: Math.round(Math.abs(off) / MS) } }] : [];
   });
 };
-/** Слова клипа в тиках секвенции: только те, что попали в него больше чем наполовину. */
-export function spokenBy(i: Item, list: readonly SpokenWord[]): SpokenWord[] {
-  if (i.time.reverse || isFrozen(i)) return [];
-  const s = sourceSpan(i);
-  const straight = !i.time.curve.keys?.length;
+/** Где на секвенции стоит материал клипа. null: стоп-кадр или обратный ход, слов там не разобрать. */
+export function placeOf(i: Item): { source: Span; at: (t: Tick) => Tick } | null {
+  if (i.time.reverse || isFrozen(i)) return null;
+  const source = sourceSpan(i);
   const speed = i.time.curve.value || 1;
-  const place = (t: Tick): Tick => {
-    if (straight) return i.start + (t - i.sourceIn) / speed;
-    let [lo, hi] = [i.start, endOf(i)];
-    while (hi - lo > MS) { const mid = (lo + hi) / 2; if (sourceAt(i, mid) < t) lo = mid; else hi = mid; }
-    return lo;
+  if (!i.time.curve.keys?.length) return { source, at: (t) => i.start + (t - i.sourceIn) / speed };
+  return {
+    source,
+    at: (t) => {
+      let [lo, hi] = [i.start, endOf(i)];
+      while (hi - lo > MS) { const mid = (lo + hi) / 2; if (sourceAt(i, mid) < t) lo = mid; else hi = mid; }
+      return lo;
+    },
   };
-  return list.filter((w) => (w.from + w.to) / 2 >= s.from && (w.from + w.to) / 2 < s.to)
-    .map((w) => ({ text: w.text, from: Math.round(Math.max(i.start, place(Math.max(w.from, s.from)))), to: Math.round(Math.min(endOf(i), place(Math.min(w.to, s.to)))) }));
+}
+/** Слова клипа в тиках секвенции: только те, что попали в него больше чем наполовину. Слова идут по порядку. */
+export function spokenBy<T extends SpokenWord>(i: Item, list: readonly T[]): T[] {
+  const p = placeOf(i);
+  if (!p) return [];
+  const { source, at } = p;
+  let [lo, hi] = [0, list.length];
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid]!.from + list[mid]!.to < 2 * source.from) lo = mid + 1; else hi = mid; }
+  const out: T[] = [];
+  for (let k = lo; k < list.length && list[k]!.from + list[k]!.to < 2 * source.to; k++) {
+    const w = list[k]!;
+    out.push({ ...w, from: Math.round(Math.max(i.start, at(Math.max(w.from, source.from)))), to: Math.round(Math.min(endOf(i), at(Math.min(w.to, source.to)))) });
+  }
+  return out;
 }
 
 /** CH-07. */

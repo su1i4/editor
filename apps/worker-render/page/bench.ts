@@ -1,4 +1,4 @@
-import { AudioMixer, FontBook, matteId, Renderer, type AudioClip, type Scene, type Art, type Crossing, type Layer, type Look } from '@editor/engine/render';
+import { AudioMixer, captionArt, FontBook, matteId, Renderer, type AudioClip, type Scene, type Art, type Crossing, type Layer, type Look } from '@editor/engine/render';
 import type { Lut } from '@editor/schema';
 import { VideoSample } from 'mediabunny';
 
@@ -26,14 +26,14 @@ const bench = {
   lut(id: string, lut: Omit<Lut, 'data'> & { data: number[] }) {
     renderer.setLut(id, { ...lut, data: Float32Array.from(lut.data) });
   },
-  async draw(o: { /** Испортить столько первых кадров по дороге в видеокарту. */ lose?: number; width: number; height: number; tick: number; cross?: Omit<Crossing, 'id' | 'both'>; map?: Picture; layers: { art?: Art; duration?: number; look: Look; role?: 'in' | 'out'; picture?: Picture; next?: { picture: Picture; weight: number; flow?: boolean }; fix?: number[]; steady?: Layer['steady']; silhouette?: Picture; veiled?: boolean; past?: Record<number, Picture> }[] }) {
+  async draw(o: { /** Испортить столько первых кадров по дороге в видеокарту. */ lose?: number; width: number; height: number; tick: number; cross?: Omit<Crossing, 'id' | 'both'>; map?: Picture; layers: { art?: Art; caption?: Parameters<typeof captionArt>; duration?: number; look: Look; role?: 'in' | 'out'; picture?: Picture; next?: { picture: Picture; weight: number; flow?: boolean }; fix?: number[]; steady?: Layer['steady']; silhouette?: Picture; veiled?: boolean; past?: Record<number, Picture> }[] }) {
     const samples = new Map<string, VideoSample>();
     const make = (p: Picture) => {
       if (!pictures.has(p.data)) pictures.set(p.data, bytes(p.data));
       return new VideoSample(pictures.get(p.data)!, { format: 'RGBA', codedWidth: p.width, codedHeight: p.height, timestamp: [...pictures.keys()].indexOf(p.data), duration: 1 });
     };
     const layers = o.layers.map((l, i): Layer => ({
-      id: `l${i}`, name: '', start: 0, duration: l.duration ?? 1e9, sourceIn: 0, lane: i, x: 0.5, y: 0.5, scale: 1, opacity: 1, volume: 0, color: { exposure: 0, contrast: 1, saturation: 1, temperature: 0 }, look: l.look, ...(l.art ? { art: l.art } : {}), ...(l.veiled ? { veiled: true } : {}), ...(l.steady ? { steady: { ...l.steady, k: Float32Array.from(l.steady.k) } } : {}),
+      id: `l${i}`, name: '', start: 0, duration: l.duration ?? 1e9, sourceIn: 0, lane: i, x: 0.5, y: 0.5, scale: 1, opacity: 1, volume: 0, color: { exposure: 0, contrast: 1, saturation: 1, temperature: 0 }, look: l.look, ...(l.art ? { art: l.art } : l.caption ? { art: captionArt(...l.caption) } : {}), ...(l.veiled ? { veiled: true } : {}), ...(l.steady ? { steady: { ...l.steady, k: Float32Array.from(l.steady.k) } } : {}),
       ...(o.cross && l.role ? { cross: { [l.role]: { ...o.cross, id: 'x', both: true, ...(o.map ? { map: 'map' } : {}) } } } : {}),
     }));
     renderer.setColors(Object.fromEntries(o.layers.map((l, i) => [`l${i}`, { color: l.fix }])));

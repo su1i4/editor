@@ -3,6 +3,10 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AccessGuard } from './access/access.guard.js';
+import { AiController } from './ai/ai.controller.js';
+import { AiService } from './ai/ai.service.js';
+import { EventsController } from './ai/events.controller.js';
+import { EventsService } from './ai/events.service.js';
 import { AuthController, MeController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { CleanupService } from './cleanup.service.js';
@@ -17,7 +21,7 @@ import { LooksController } from './looks/looks.controller.js';
 import { LooksService } from './looks/looks.service.js';
 import { MailService } from './mail/mail.service.js';
 import { AssetsService } from './media/assets.service.js';
-import { MediaQueue, RenderQueue, StorageService } from './media/infra.js';
+import { MediaQueue, RenderQueue, SpeechQueue, StorageService } from './media/infra.js';
 import { MediaController } from './media/media.controller.js';
 import { UploadsService } from './media/uploads.service.js';
 import { ProjectsController } from './projects/projects.controller.js';
@@ -30,10 +34,10 @@ import { WorkspacesService } from './workspaces/workspaces.service.js';
     TypeOrmModule.forRoot(dbOptions),
     ThrottlerModule.forRoot([{ name: 'default', limit: 600, ttl: 60_000 }]),
   ],
-  controllers: [AuthController, MeController, WorkspacesController, ProjectsController, MediaController, ExportsController, LooksController, FontsController, HealthController],
+  controllers: [AuthController, MeController, WorkspacesController, ProjectsController, MediaController, ExportsController, LooksController, FontsController, AiController, EventsController, HealthController],
   providers: [
     AuthService, MailService, WorkspacesService, ProjectsService, CleanupService,
-    StorageService, MediaQueue, AssetsService, UploadsService, RenderQueue, ExportsService, LooksService, FontsService,
+    StorageService, MediaQueue, AssetsService, UploadsService, RenderQueue, ExportsService, LooksService, FontsService, SpeechQueue, AiService, EventsService,
     { provide: APP_FILTER, useClass: ErrorFilter },
     // Порядок важен: сначала лимит запросов, потом доступ.
     { provide: APP_GUARD, useClass: ThrottlerGuard },

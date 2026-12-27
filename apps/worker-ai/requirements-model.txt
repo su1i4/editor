@@ -1,0 +1,12 @@
+# Своя расшифровка: GigaAM Multilingual v2 (MIT) и голоса говорящих 3D-Speaker CAM++ (Apache 2.0).
+# В Docker torch берётся сборкой без видеокарты: --extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0
+torchaudio==2.11.1
+hydra-core==1.3.8
+omegaconf==2.3.1
+onnx==1.24.0
+onnxruntime==1.32.0
+safetensors==0.8.0
+sentencepiece==0.2.3
+soundfile
+tqdm

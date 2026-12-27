@@ -1,4 +1,4 @@
-import { runsOf, type Anim, type AnimUnit, type Decor, type Graphic, type Paint, type Plate } from '@editor/schema';
+import { runsOf, tokensOf, type Anim, type AnimUnit, type Decor, type Graphic, type Paint, type Plate } from '@editor/schema';
 import type { Art } from '../scene';
 import type { FontBook } from './fonts';
 import { layoutText, type Box, type Layout } from './layout';
@@ -11,7 +11,7 @@ type Ink = { path: Path2D; fill: Paint | null; line?: { width: number; paint: Pa
 type Part = { inks: Ink[]; box: Rect; place: Record<AnimUnit, number> };
 
 /** Титр без пикселей: где что стоит. От размера картинки не зависит. */
-export type Plan = { box: Rect; layout: Layout | null; unit: AnimUnit; parts: Part[]; boxes: Record<AnimUnit, Box[]>; counts: Record<AnimUnit, number> };
+export type Plan = { box: Rect; layout: Layout | null; unit: AnimUnit; parts: Part[]; boxes: Record<AnimUnit, Box[]>; counts: Record<AnimUnit, number>; /** Каким по счёту словом текста будет слово раскладки. */ tokens?: number[] };
 /** Кусок атласа: какую часть он рисует и куда. */
 export type Cell = { box: Rect; u: number; v: number; w: number; h: number; place: Record<AnimUnit, number> };
 export type Sheet = { canvas: OffscreenCanvas; cells: Cell[]; /** Вместе с тенью и обводкой. */ reach: Rect };
@@ -28,7 +28,8 @@ const inflate = (r: Rect, k: number): Rect => ({ x: r.x - k, y: r.y - k, width: 
 
 export function planArt(art: Art, book: FontBook, unit: number): Plan {
   const anims = Object.values(art.graphic.anim).filter((a): a is Anim => !!a);
-  const fine = UNITS[Math.max(0, ...anims.map((a) => UNITS.indexOf(a.unit)))]!;
+  // Слово, которое звучит, рисуется отдельно от соседей.
+  const fine = UNITS[Math.max(art.spell || art.byWord ? UNITS.indexOf('word') : 0, ...anims.map((a) => UNITS.indexOf(a.unit)))]!;
   if (!art.text) {
     const s = art.shape!;
     const p = shapePath(s, unit);
@@ -41,6 +42,7 @@ export function planArt(art: Art, book: FontBook, unit: number): Plan {
     return { box: p.box, layout: null, unit: 'block', parts: [{ inks, box: inflate(p.box, grow), place }], boxes: { block: [own], line: [own], word: [own], letter: [own] }, counts: { block: 1, line: 1, word: 1, letter: 1 } };
   }
   const layout = layoutText(art.text, book, unit);
+  const ends = art.spell ? tokensOf(art.text.content).map((t) => t.to) : null;
   const styles = runsOf(art.text).map((r) => r.style);
   const parts = new Map<number, Part & { byRun: Map<number, Ink> }>();
   const partOf = (g: { letter: number; word: number; line: number }) => {
@@ -68,7 +70,7 @@ export function planArt(art: Art, book: FontBook, unit: number): Plan {
     p.box = union(p.box, r);
   }
   return {
-    box: { x: layout.left, y: layout.top, width: layout.width, height: layout.height }, layout, unit: fine, parts: [...parts.values()], boxes: layout.boxes,
+    box: { x: layout.left, y: layout.top, width: layout.width, height: layout.height }, layout, ...(ends ? { tokens: layout.starts.map((at) => ends.findIndex((to) => at < to)) } : {}), unit: fine, parts: [...parts.values()], boxes: layout.boxes,
     counts: { block: 1, line: Math.max(1, layout.lines.length), word: Math.max(1, layout.words), letter: Math.max(1, layout.letters) },
   };
 }
@@ -147,6 +149,13 @@ export function rasterArt(art: Art, plan: Plan, unit: number, px: number, phase:
         g.fill();
       },
     }));
+  }
+  const { chip } = art;
+  if (chip) {
+    for (const [i, b] of plan.boxes.word.entries()) {
+      const r = { x: b.x - chip.padX * unit, y: b.y - chip.padY * unit, width: b.width + 2 * chip.padX * unit, height: b.height + 2 * chip.padY * unit };
+      jobs.push({ rect: r, place: { block: 0, line: 0, word: i, letter: -1 }, draw: (g) => { g.fillStyle = rgba(chip.color); g.beginPath(); g.roundRect(r.x, r.y, r.width, r.height, Math.min(chip.radius * unit, r.width / 2, r.height / 2)); g.fill(); } });
+    }
   }
   const shadow = (part: Part): Job['draw'] => (g, cell) => {
     for (const { d, grow } of decor.shadows) {

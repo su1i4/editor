@@ -150,7 +150,13 @@ export const itemSchema = z.object({
   graphic: graphicSchema.optional(),
   /** Версии цветокоррекции (CC-21). Включённая живёт в effects, у неё здесь только имя. */
   grades: z.object({ active: id, list: z.array(gradeSchema.extend({ id, name: z.string().max(100) })).min(1).max(MAX_GRADES) }).optional(),
-  caption: z.object({ content: z.string(), language: z.string(), speaker: z.string().optional() }).optional(),
+  caption: z.object({
+    content: z.string(), language: z.string(), speaker: z.string().optional(),
+    /** Когда звучит каждое слово content, от начала реплики. Число пар равно числу слов, иначе их не учитывают. */
+    words: z.array(z.tuple([z.int(), z.int()])).max(2000).optional(),
+    /** Номера выделенных слов (TX-23). */
+    keys: z.array(z.int().min(0)).max(200).optional(),
+  }).optional(),
 });
 
 /** Как ведёт себя ручка микшера во время игры: читает, пишет всегда, пишет пока держат, пишет с касания до остановки (AU-06). */

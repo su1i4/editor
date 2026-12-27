@@ -14,6 +14,8 @@ export type Layout = {
   rules: { x: number; y: number; width: number; height: number; run: number; letter: number; word: number; line: number }[];
   /** Где стоит курсор перед каждым знаком и после последнего. */
   carets: { x: number; line: number }[];
+  /** С какого знака начинается каждое слово. «Кое-что», разбитое на две строки, это два слова раскладки и одно слово текста. */
+  starts: number[];
 };
 
 /** Буква с тем, что к ней прилипло: лигатура, ударение, эмодзи из нескольких знаков. */
@@ -35,7 +37,7 @@ function cased(ch: string, how: TextStyle['case'], first: boolean): string {
 export function layoutText(t: TextBlock, book: FontBook, unit: number): Layout {
   const runs = runsOf(t);
   const limit = t.width === null ? Infinity : t.width * unit;
-  const out: Layout = { width: 0, height: 0, left: 0, top: 0, glyphs: [], lines: [], letters: 0, words: 0, rules: [], boxes: { letter: [], word: [], line: [], block: [] }, carets: Array.from({ length: t.content.length + 1 }, () => ({ x: 0, line: 0 })) };
+  const out: Layout = { width: 0, height: 0, left: 0, top: 0, glyphs: [], lines: [], letters: 0, words: 0, rules: [], starts: [], boxes: { letter: [], word: [], line: [], block: [] }, carets: Array.from({ length: t.content.length + 1 }, () => ({ x: 0, line: 0 })) };
   const rows: { cells: Cell[]; from: number; to: number; last: boolean; ascent: number; descent: number; size: number }[] = [];
 
   let at = 0;
@@ -105,6 +107,7 @@ export function layoutText(t: TextBlock, book: FontBook, unit: number): Layout {
         const tall = { y: baseline - c.ascent, height: c.ascent + c.descent, em: c.size };
         out.boxes.letter[letter] = { x, width: c.width, ...tall };
         const w = out.boxes.word[word];
+        out.starts[word] ??= c.from;
         if (!w) out.boxes.word[word] = { x, width: c.width, ...tall };
         else { const y0 = Math.min(w.y, tall.y); out.boxes.word[word] = { x: w.x, width: x + c.width - w.x, y: y0, height: Math.max(w.y + w.height, tall.y + tall.height) - y0, em: Math.max(w.em, c.size) }; }
       }

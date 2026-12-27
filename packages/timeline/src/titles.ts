@@ -1,6 +1,7 @@
 import {
-  captionStyleSchema, defaultCaptionStyle, graphicSchema, runsOf, shapeSchema, textRunSchema, textSchema, type Item, type TextBlock, type TextStyle, type Tick, type Track,
+  captionStyleSchema, defaultCaptionStyle, graphicSchema, runsOf, shapeSchema, textRunSchema, textSchema, tokensOf, type Item, type TextBlock, type TextStyle, type Tick, type Track,
 } from '@editor/schema';
+import { rewrite, wordTimes } from './caption-words.js';
 import { z } from 'zod';
 import { defineCommand, refuse } from './command.js';
 import { defaultMotion } from './items.js';
@@ -160,14 +161,15 @@ export const addCaptionTrack = defineCommand({
   id: 'timeline.addCaptionTrack',
   args: z.object({
     ...seq, language: z.string().min(1).max(20), name: z.string().trim().min(1).max(200),
-    cues: z.array(z.object({ start: tick.min(0), end: tick, text: z.string().min(1).max(5000), speaker: z.string().max(200).optional() })).max(20_000).default([]),
+    style: captionStyleSchema.partial().optional(),
+    cues: z.array(z.object({ start: tick.min(0), end: tick, text: z.string().min(1).max(5000), speaker: z.string().max(200).optional(), words: z.array(z.tuple([tick, tick])).max(2000).optional(), keys: z.array(z.int().min(0)).max(200).optional() })).max(20_000).default([]),
   }),
   run(doc, a, ctx) {
     const e = new SequenceEdit(doc, a.sequenceId, ctx);
     const old = e.tracks('caption');
     if (old.length >= 20) refuse('BLOCKED');
     const track: Track = {
-      id: e.newId(), kind: 'caption', name: a.name, language: a.language, captions: old[0]?.captions ?? defaultCaptionStyle(),
+      id: e.newId(), kind: 'caption', name: a.name, language: a.language, captions: { ...(old[0]?.captions ?? defaultCaptionStyle()), ...(a.style as object) },
       locked: false, syncLock: true, muted: false, solo: false, hidden: false,
     };
     const made = new SequenceEdit(e.finish({ trackOrder: [...e.seq.trackOrder, track.id], tracks: { ...e.seq.tracks, [track.id]: track } }), a.sequenceId, { newId: () => e.newId() });
@@ -176,7 +178,7 @@ export const addCaptionTrack = defineCommand({
       // Реплики в файле бывают внахлёст: следующая начинается там, где кончилась прошлая.
       const start = Math.max(busy, made.snap(c.start));
       const end = Math.max(start + made.step, made.snap(c.end));
-      made.put({ ...blank({ id: e.newId(), trackId: track.id, kind: 'caption', start, duration: end - start }), caption: { content: c.text, language: a.language, ...(c.speaker ? { speaker: c.speaker } : {}) } });
+      made.put({ ...blank({ id: e.newId(), trackId: track.id, kind: 'caption', start, duration: end - start }), caption: { content: c.text, language: a.language, ...(c.speaker ? { speaker: c.speaker } : {}), ...(c.words?.length === tokensOf(c.text).length ? { words: c.words.map(([x, y]): [number, number] => [x + c.start - start, y + c.start - start]) } : {}), ...(c.keys?.length ? { keys: c.keys } : {}) } });
       busy = end;
     }
     return made.finish();
@@ -212,14 +214,15 @@ export const addCaption = defineCommand({
 });
 export const editCaption = defineCommand({
   id: 'timeline.editCaption',
-  args: z.object({ ...seq, itemId: id, content: z.string().max(5000).optional(), speaker: z.string().max(200).nullable().optional() }),
+  args: z.object({ ...seq, itemId: id, content: z.string().max(5000).optional(), speaker: z.string().max(200).nullable().optional(), keys: z.array(z.int().min(0)).max(200).optional() }),
   run(doc, a, ctx) {
     const e = new SequenceEdit(doc, a.sequenceId, ctx);
     const i = e.editable([a.itemId])[0]!;
     if (!i.caption) return refuse('NOTHING');
-    const { speaker: was, ...rest } = i.caption;
+    const { speaker: was, keys, ...rest } = a.content === undefined || a.content === i.caption.content ? i.caption : rewrite(i.caption, a.content, i.duration);
     const speaker = a.speaker === undefined ? was : a.speaker;
-    e.put({ ...i, caption: { ...rest, content: a.content ?? rest.content, ...(speaker ? { speaker } : {}) } });
+    const marked = a.keys === undefined ? keys : [...new Set(a.keys)].filter((k) => k < tokensOf(rest.content).length).sort((x, y) => x - y);
+    e.put({ ...i, caption: { ...rest, ...(speaker ? { speaker } : {}), ...(marked?.length ? { keys: marked } : {}) } });
     return e.finish();
   },
 });
@@ -233,10 +236,17 @@ export const splitCaption = defineCommand({
     const text = i.caption?.content ?? refuse('NOTHING');
     const [left, right] = [text.slice(0, a.char).trim(), text.slice(a.char).trim()];
     if (!left || !right) refuse('NOTHING');
-    const at = e.snap(a.at ?? i.start + (i.duration * a.char) / text.length);
+    const n = tokensOf(left).length;
+    const times = i.caption!.words && tokensOf(text).length === n + tokensOf(right).length ? wordTimes(i.caption!, i.duration) : null;
+    const at = e.snap(a.at ?? (times ? i.start + (times[n - 1]![1] + times[n]![0]) / 2 : i.start + (i.duration * a.char) / text.length));
     if (at <= i.start || at >= endOf(i)) refuse('NOTHING');
-    e.put({ ...i, duration: at - i.start, caption: { ...i.caption!, content: left } });
-    e.put({ ...i, id: e.newId(), start: at, duration: endOf(i) - at, caption: { ...i.caption!, content: right } });
+    const { words: _words, keys = [], ...own } = i.caption!;
+    const half = (content: string, from: number, to: number, shift: number) => {
+      const marked = keys.filter((k) => k >= from && k < to).map((k) => k - from);
+      return { ...own, content, ...(times ? { words: times.slice(from, to).map(([x, y]): [number, number] => [x - shift, y - shift]) } : {}), ...(marked.length ? { keys: marked } : {}) };
+    };
+    e.put({ ...i, duration: at - i.start, caption: half(left, 0, n, 0) });
+    e.put({ ...i, id: e.newId(), start: at, duration: endOf(i) - at, caption: half(right, n, Infinity, at - i.start) });
     return e.finish();
   },
 });
@@ -253,7 +263,12 @@ export const mergeCaptions = defineCommand({
     const end = endOf(items.at(-1)!);
     if (e.on(first.trackId).some((i) => !own.has(i.id) && i.start >= first.start && i.start < end)) refuse('BLOCKED');
     for (const i of items) e.remove(i);
-    e.put({ ...first, duration: end - first.start, caption: { ...first.caption!, content: items.map((i) => i.caption!.content).join(' ') } });
+    const timed = items.some((i) => i.caption!.words);
+    const words = items.flatMap((i) => wordTimes(i.caption!, i.duration).map(([x, y]): [number, number] => [x + i.start - first.start, y + i.start - first.start]));
+    let before = 0;
+    const keys = items.flatMap((i) => { const marked = (i.caption!.keys ?? []).map((k) => k + before); before += tokensOf(i.caption!.content).length; return marked; });
+    const { words: _words, keys: _keys, ...said } = first.caption!;
+    e.put({ ...first, duration: end - first.start, caption: { ...said, content: items.map((i) => i.caption!.content).join(' '), ...(timed ? { words } : {}), ...(keys.length ? { keys } : {}) } });
     return e.finish();
   },
 });

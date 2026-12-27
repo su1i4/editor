@@ -12,6 +12,15 @@ const ids = z.array(id).min(1);
 const SAMPLE = 5;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/**
+ * Сдвиг в разрешённых пределах и целыми кадрами. Соседом бывает звук, подрезанный до сэмпла:
+ * без округления он увёл бы за собой и картинку, а ей мимо кадра стоять нельзя.
+ */
+function limited(delta: Tick, lo: Tick, hi: Tick, step: Tick): Tick {
+  const [a, b] = [Math.ceil(lo / step - 1e-9) * step, Math.floor(hi / step + 1e-9) * step];
+  return a > b ? 0 : clamp(delta, a, b);
+}
+
 // ---------- вставка ----------
 
 const clipSchema = z.object({
@@ -111,6 +120,65 @@ export const removeRange = defineCommand({
   },
 });
 
+const span = z.object({ from: tick.min(0), to: tick });
+/** Склеивает участки, которые заходят друг на друга, и ставит их по порядку. */
+function joined(spans: { from: Tick; to: Tick }[]): { from: Tick; to: Tick }[] {
+  const out: { from: Tick; to: Tick }[] = [];
+  for (const s of spans.filter((x) => x.to > x.from).sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1);
+    if (last && s.from <= last.to) last.to = Math.max(last.to, s.to);
+    else out.push({ ...s });
+  }
+  return out;
+}
+/** TX-30. Много участков разом: паузы, слова-паразиты. keep: дорожки, которые остаются на месте, например музыка. */
+export const removeRanges = defineCommand({
+  id: 'timeline.removeRanges',
+  args: z.object({ ...seq, ranges: z.array(span).min(1).max(20_000), trackIds: z.array(id), keep: z.array(id).default([]) }),
+  run(doc, a, ctx) {
+    const e = new SequenceEdit(doc, a.sequenceId, ctx);
+    const ranges = joined(a.ranges.map((r) => ({ from: e.snap(r.from), to: e.snap(r.to) })));
+    if (!ranges.length) refuse('NOTHING');
+    const keep = new Set(a.keep);
+    const tracks = e.synced(a.trackIds.filter((t) => !e.track(t).locked)).filter((t) => !keep.has(t));
+    if (!tracks.length) refuse('LOCKED');
+    // Справа налево: место левых участков от правых не зависит.
+    for (const { from, to } of ranges.reverse()) {
+      const links = new Map<string, string>();
+      for (const t of tracks) e.clear(t, from, to, links);
+      e.shift(to, from - to, tracks);
+    }
+    return e.finish();
+  },
+});
+/** TX-30. Переставляет кусок монтажа целиком: абзац расшифровки, сцену. at: куда, в нынешнем времени. */
+export const moveRange = defineCommand({
+  id: 'timeline.moveRange',
+  args: z.object({ ...seq, from: tick.min(0), to: tick, at: tick.min(0), trackIds: z.array(id), keep: z.array(id).default([]) }),
+  run(doc, a, ctx) {
+    const e = new SequenceEdit(doc, a.sequenceId, ctx);
+    const [from, to, at] = [e.snap(a.from), e.snap(a.to), e.snap(a.at)];
+    if (to <= from || (at >= from && at <= to)) refuse('NOTHING');
+    const keep = new Set(a.keep);
+    const tracks = e.synced(a.trackIds.filter((t) => !e.track(t).locked)).filter((t) => !keep.has(t));
+    if (!tracks.length) refuse('LOCKED');
+    const [left, right] = [new Map<string, string>(), new Map<string, string>()];
+    const taken: Item[] = [];
+    for (const t of tracks) {
+      for (const [edge, links] of [[to, right], [from, left]] as const) {
+        const over = e.on(t).find((i) => i.start < edge && endOf(i) > edge);
+        if (over) e.split(over, edge, links);
+      }
+      for (const i of e.on(t).filter((x) => x.start >= from && endOf(x) <= to)) { taken.push(i); e.remove(i); }
+    }
+    e.shift(to, from - to, tracks);
+    const target = at > to ? at - (to - from) : at;
+    e.open(target, to - from, tracks);
+    for (const i of taken) e.put({ ...i, start: i.start - from + target });
+    return e.finish();
+  },
+});
+
 export const removeItems = defineCommand({
   id: 'timeline.removeItems',
   args: z.object({ ...seq, ids, ripple: z.boolean() }),
@@ -172,7 +240,8 @@ export const moveItems = defineCommand({
     const e = new SequenceEdit(doc, a.sequenceId, ctx);
     const items = e.editable(a.ids);
     const fine = a.fine && items.every((i) => e.track(i.trackId).kind === 'audio');
-    const delta = Math.max(fine ? Math.round(a.delta / SAMPLE) * SAMPLE : e.snap(a.delta), -Math.min(...items.map((i) => i.start)));
+    const first = Math.min(...items.map((i) => i.start));
+    const delta = fine ? Math.max(Math.round(a.delta / SAMPLE) * SAMPLE, -first) : limited(e.snap(a.delta), -first, Infinity, e.step);
     const lanes = { video: e.tracks('video'), audio: e.tracks('audio'), caption: e.tracks('caption') };
     const shift = { video: 0, audio: 0, caption: 0 };
     for (const kind of ['video', 'audio', 'caption'] as const) {
@@ -189,8 +258,8 @@ export const moveItems = defineCommand({
     for (const i of items) e.remove(i);
     const links = new Map<string, string>();
     if (a.mode === 'insert') {
-      const from = Math.min(...moved.map((i) => i.start));
-      e.open(from, Math.max(...moved.map(endOf)) - from, e.synced(moved.map((i) => i.trackId)), links);
+      const from = Math.floor(Math.min(...moved.map((i) => i.start)) / e.step + 1e-9) * e.step;
+      e.open(from, Math.ceil(Math.max(...moved.map(endOf)) / e.step - 1e-9) * e.step - from, e.synced(moved.map((i) => i.trackId)), links);
     }
     for (const i of moved) e.clear(i.trackId, i.start, endOf(i), links);
     for (const i of moved) e.put(i);
@@ -215,7 +284,8 @@ export const swapItems = defineCommand({
       ...linked(left).map((i) => ({ ...i, start: i.start + right.duration + gap })),
       ...linked(right).map((i) => ({ ...i, start: i.start - left.duration - gap })),
     ];
-    for (const i of moved) if (e.track(i.trackId).locked || i.start < 0) refuse('BLOCKED', i.id);
+    // Сосед подрезан мимо кадра: картинка после обмена встала бы тоже мимо.
+    for (const i of moved) if (e.track(i.trackId).locked || i.start < 0 || (e.track(i.trackId).kind !== 'audio' && i.start % e.step)) refuse('BLOCKED', i.id);
     for (const i of moved) e.remove(e.find(i.id)!);
     for (const i of moved) {
       const hit = e.on(i.trackId).find((x) => x.start < endOf(i) && endOf(x) > i.start);
@@ -266,7 +336,7 @@ export const trimItems = defineCommand({
       if (a.edge === 'start') hi = Math.min(hi, room);
       else lo = Math.max(lo, -room);
     }
-    const delta = clamp(fine ? Math.round(a.delta / SAMPLE) * SAMPLE : e.snap(a.delta), lo, hi);
+    const delta = fine ? clamp(Math.round(a.delta / SAMPLE) * SAMPLE, lo, hi) : limited(e.snap(a.delta), lo, hi, e.step);
     if (!delta) return doc;
     for (const i of items) {
       if (a.edge === 'end') e.put(e.cutTail(i, -delta));
@@ -291,7 +361,7 @@ export const rollEdit = defineCommand({
     const own = new Set([...left, ...right].map((i) => i.id));
     const nextLimit = Math.min(...left.map((i) => { const n = e.after(i); return n && !own.has(n.id) ? n.start - endOf(i) : Infinity; }));
     const prevLimit = Math.max(...right.map((i) => { const p = e.before(i); return p && !own.has(p.id) ? endOf(p) - i.start : -i.start; }));
-    const delta = clamp(e.snap(a.delta), Math.max(lo, prevLimit), Math.min(hi, nextLimit));
+    const delta = limited(e.snap(a.delta), Math.max(lo, prevLimit), Math.min(hi, nextLimit), e.step);
     if (!delta) return doc;
     for (const i of left) e.put(e.cutTail(i, -delta));
     for (const i of right) e.put(e.cutHead(i, delta));
@@ -349,7 +419,7 @@ export const slideItems = defineCommand({
       if (p.joinPrev) hi = Math.min(hi, e.handles(p.prev!).tail);
       if (p.joinNext) lo = Math.max(lo, -e.handles(p.next!).head);
     }
-    const delta = clamp(e.snap(a.delta), lo, hi);
+    const delta = limited(e.snap(a.delta), lo, hi, e.step);
     if (!delta) return doc;
     for (const p of plans) {
       if (p.joinPrev) e.put(e.cutTail(e.find(p.prev!.id)!, -delta));
@@ -385,7 +455,7 @@ export const stretchItems = defineCommand({
         hi = Math.min(hi, i.duration - shortest);
       }
     }
-    const delta = clamp(e.snap(a.delta), lo, hi);
+    const delta = limited(e.snap(a.delta), lo, hi, e.step);
     if (!delta) return doc;
     for (const i of items) {
       const duration = i.duration + (a.edge === 'end' ? delta : -delta);

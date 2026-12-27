@@ -3,7 +3,7 @@ import { endOf } from '@editor/timeline';
 import type { Problem } from './types.js';
 
 /** TX-22. Что считать читаемыми субтитрами. */
-export type CaptionRules = { /** Знаков в строке. */ chars: number; lines: number; /** Секунд на экране, не меньше. */ minSeconds: number; /** Знаков в секунду, не больше. */ speed: number; /** Кадров между репликами, если они не встык. */ gap: number };
+export type CaptionRules = NonNullable<CaptionStyle['rules']>;
 
 const SECOND = 240_000;
 /** В вертикальном кадре строка вдвое короче: 42 знака туда не влезут. */
@@ -24,7 +24,8 @@ export function captionLines(content: string, style: CaptionStyle, s: Pick<Seque
   }, 0);
 }
 /** Что не так с одной репликой. next: следующая на той же дорожке. */
-export function captionFaults(i: Item, next: Item | undefined, s: Sequence, rules: CaptionRules = captionRules(s)): CaptionFault[] {
+export function captionFaults(i: Item, next: Item | undefined, s: Sequence, given?: CaptionRules): CaptionFault[] {
+  const rules = given ?? s.tracks[i.trackId]?.captions?.rules ?? captionRules(s);
   const { content } = i.caption!;
   const out: CaptionFault[] = [];
   const seconds = i.duration / SECOND;
@@ -39,12 +40,13 @@ export function captionFaults(i: Item, next: Item | undefined, s: Sequence, rule
 }
 
 /** CH-06 и CH-07 по дорожкам субтитров. */
-export function captionProblems(s: Sequence, inside: (i: { start: Tick; duration: Tick }) => boolean, rules: CaptionRules = captionRules(s)): Problem[] {
+export function captionProblems(s: Sequence, inside: (i: { start: Tick; duration: Tick }) => boolean, given?: CaptionRules): Problem[] {
   const out: Problem[] = [];
   const zone = safeZone(s);
   for (const t of s.trackOrder.map((x) => s.tracks[x]!).filter((x) => x.kind === 'caption' && !x.hidden && !x.muted)) {
     const list = Object.values(s.items).filter((i) => i.trackId === t.id && i.caption?.content.trim()).sort((a, b) => a.start - b.start);
     const style = t.captions ?? defaultCaptionStyle();
+    const rules = given ?? style.rules ?? captionRules(s);
     if (list.some(inside) && style.dock !== 'center' && style.margin < zone[style.dock]) {
       out.push({ rule: 'CH-06', key: 'captionZone', level: 'warn', strict: 'stop', at: list[0]!.start, values: { need: zone[style.dock] }, fix: [{ id: 'timeline.setCaptionTrack', args: { trackId: t.id, style: { margin: zone[style.dock] } } }] });
     }

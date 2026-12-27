@@ -13,6 +13,7 @@ import * as transitions from './transitions.js';
 
 export * from './command.js';
 export { describeArg, fieldsOf, schemaOf } from './describe.js';
+export * from './caption-words.js';
 export * from './history.js';
 export * from './items.js';
 export * from './query.js';

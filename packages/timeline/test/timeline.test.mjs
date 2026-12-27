@@ -226,6 +226,8 @@ test('10 000 случайных операций: без наложений и �
         place, place, place, place, cut,
         () => [t.removeRange, { from: time(), to: time(), trackIds: [r.pick(tracks)], ripple: r.chance(0.5) }],
         () => [t.removeItems, { ids: one(), ripple: r.chance(0.6) }],
+        () => [t.removeRanges, { ranges: Array.from({ length: r.int(1, 5) }, () => { const from = time(); return { from, to: from + r.int(0, 300_000) }; }), trackIds: [r.pick(tracks)], ...(r.chance(0.3) ? { keep: [r.pick(tracks)] } : {}) }],
+        () => { const from = time(); return [t.moveRange, { from, to: from + r.int(1, 900_000), at: time(), trackIds: [r.pick(tracks)] }]; },
         () => [t.closeGaps, { trackId: r.pick(tracks), at: r.chance(0.5) ? null : time() }],
         () => [t.moveItems, { ids: some(), delta: delta(), lanes: { video: r.int(-2, 2), audio: r.int(-2, 2) }, mode: r.pick(['insert', 'overwrite']) }],
         () => [t.swapItems, { id: one()[0], direction: r.pick(['left', 'right']) }],
@@ -253,7 +255,8 @@ test('10 000 случайных операций: без наложений и �
         () => { const x = r.pick([...Object.keys(s.transitions), 'none']); return r.pick([[t.updateTransition, { transitionId: x, duration: r.int(1, 700_000), ...(r.chance(0.5) ? { align: r.pick(['center', 'start', 'end']) } : {}) }], [t.updateTransition, { transitionId: x, start: time() }], [t.updateTransition, { transitionId: x, type: r.pick(VIDEO_TRANSITIONS) }], [t.removeTransitions, { transitionIds: [x] }]]); },
         () => r.pick([
           [t.addGraphic, { trackId: r.pick(tracks), at: time(), duration: r.int(1, 900_000), ...(r.chance(0.5) ? { text: defaultText('Салам') } : { shape: defaultShape(r.pick(SHAPE_KINDS)) }), graphic: defaultGraphic({ anim: { in: presetAnim('pop'), out: presetAnim('fade') } }) }],
-          [t.addCaptionTrack, { language: 'ky', name: 'CC', cues: [{ start: time(), end: time(), text: 'a' }, { start: time(), end: time(), text: 'b' }].map((c) => ({ ...c, end: c.start + 100_000 })) }],
+          [t.addCaptionTrack, { language: 'ky', name: 'CC', cues: [{ start: time(), end: time(), text: 'a' }, { start: time(), end: time(), text: 'b в г' }].map((c) => ({ ...c, end: c.start + 100_000, ...(r.chance(0.7) ? { words: t.spreadWords(c.text, 0, 100_000), keys: [0] } : {}) })) }],
+          [t.editCaption, { itemId: r.pick(all) ?? 'none', content: r.pick(['b г', 'a б в', 'x']), keys: r.pick([undefined, [1, 0, 9]]) }],
           [t.editText, { ids: all.length ? all : ['none'], content: 'Жаңы', style: { size: r.int(1, 30) }, range: { from: 1, to: 2 } }],
           [t.editGraphic, { ids: all.length ? all : ['none'], anim: { in: null } }], [t.editShape, { ids: all.length ? all : ['none'], patch: { width: r.int(1, 50) } }],
           ...(() => { const c = Object.values(s.items).filter((i) => i.caption); return c.length > 1 ? [[t.mergeCaptions, { ids: [c[0].id, c[1].id] }], [t.splitCaption, { itemId: c[0].id, char: 1 }], [t.addCaption, { trackId: c[0].trackId, at: time(), duration: 90_000, content: 'xy' }]] : []; })(),
@@ -311,7 +314,7 @@ test('10 000 случайных операций: без наложений и �
     assert.equal(JSON.stringify(sorted(b.doc)), JSON.stringify(sorted(start)));
   }
   assert.equal(total, 10_000);
-  for (const c of ['placeClips', 'trimItems', 'slideItems', 'slipItems', 'stretchItems', 'setSpeed', 'swapItems', 'closeGaps', 'rollEdit', 'pasteItems', 'removeRange', 'setProperty', 'setKeys', 'addEffect', 'addMask', 'pasteAttributes', 'addAdjustment', 'setTime', 'setSpeedCurve', 'applySpeedPreset', 'freezeFrame', 'addTransition', 'updateTransition', 'addGraphic']) {
+  for (const c of ['placeClips', 'trimItems', 'slideItems', 'slipItems', 'stretchItems', 'setSpeed', 'swapItems', 'closeGaps', 'rollEdit', 'pasteItems', 'removeRange', 'setProperty', 'setKeys', 'addEffect', 'addMask', 'pasteAttributes', 'addAdjustment', 'setTime', 'setSpeedCurve', 'applySpeedPreset', 'freezeFrame', 'addTransition', 'updateTransition', 'addGraphic', 'removeRanges', 'moveRange']) {
     assert.ok((used.get(`timeline.${c}`) ?? 0) > 15, `${c}: выполнено ${used.get(`timeline.${c}`)}, отказов ${refused.get(`timeline.${c}`)}`);
   }
 });

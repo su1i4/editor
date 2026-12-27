@@ -1,5 +1,5 @@
 import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
-import { MEDIA_QUEUE, RENDER_QUEUE, type MediaJob, type RenderJob } from '@editor/schema';
+import { MEDIA_QUEUE, RENDER_QUEUE, SPEECH_QUEUE, type MediaJob, type RenderJob, type SpeechJob } from '@editor/schema';
 import { assetPrefix, Storage, storageConfigFrom } from '@editor/storage';
 import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
@@ -82,4 +82,11 @@ export class RenderQueue extends JobQueue<RenderJob> {
   constructor(db: DataSource) { super(db, RENDER_QUEUE, 2); }
   protected payload(exportId: string) { return { exportId }; }
   protected stuck() { return this.db.query(`SELECT id FROM exports WHERE runner = 'server' AND (${STUCK}) ORDER BY created_at LIMIT 500`); }
+}
+
+@Injectable()
+export class SpeechQueue extends JobQueue<SpeechJob> {
+  constructor(db: DataSource) { super(db, SPEECH_QUEUE, 2); }
+  protected payload(jobId: string) { return { jobId }; }
+  protected stuck() { return this.db.query(`SELECT id FROM jobs WHERE type = 'speech' AND (${STUCK}) ORDER BY created_at LIMIT 500`); }
 }

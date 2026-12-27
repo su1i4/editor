@@ -18,6 +18,7 @@ export default tseslint.config(
   { files: ['packages/engine/src/**'], rules: { '@typescript-eslint/triple-slash-reference': 'off' } },
   forbid(['packages/schema/**'], ['react*', 'next*', '@nestjs/*', '@editor/*'], 'schema не зависит ни от кого'),
   forbid(['packages/timeline/**'], ['react*', 'next*', '@nestjs/*', '@editor/engine', '@editor/storage'], 'timeline: чистая логика без GPU, React и сети'),
+  forbid(['packages/speech/**'], ['react*', 'next*', '@nestjs/*', '@editor/engine', '@editor/storage'], 'speech: расшифровка без React, движка и сети'),
   forbid(['packages/checks/**'], ['react*', 'next*', '@nestjs/*', '@editor/engine', '@editor/storage'], 'checks: правила без React, движка и сети'),
   forbid(['packages/engine/**'], ['react*', 'next*', '@editor/web', '@editor/api'], 'движок не знает о React и Next.js'),
   forbid(['apps/worker-media/**'], ['react*', 'next*', '@nestjs/*', '@editor/engine'], 'воркер зависит только от договора и хранилища'),

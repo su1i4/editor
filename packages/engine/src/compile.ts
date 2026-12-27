@@ -1,4 +1,4 @@
-import { defaultCaptionStyle, secondsToTicks, ticksToSeconds, isSoundEffect, transitionDef, type Analysis, type Animatable, type CaptionStyle, type Strip, type Item, type ProjectDoc, type Sequence, type Transition } from '@editor/schema';
+import { defaultCaptionStyle, secondsToTicks, solid, ticksToSeconds, tokensOf, isSoundEffect, transitionDef, type Analysis, type Animatable, type CaptionStyle, type Strip, type Item, type ProjectDoc, type Sequence, type Transition } from '@editor/schema';
 import { steadyPath, type Steady } from './vision/steady';
 import { MASTER, type Mix, type StripMix } from './dsp/mix';
 import { matteId, NEUTRAL_COLOR, shownFrom, shownTo, sourceTickAt, type Art, type AudioClip, type Crossing, type Crossings, type Layer, type Look, type Scene, type Span } from './scene';
@@ -43,11 +43,25 @@ function span(i: Item, e: Edges, limit: number | undefined): Span & { cross?: Cr
 const PLAIN = { x: 0.5, y: 0.5, scale: 1, opacity: 1, volume: 0, color: NEUTRAL_COLOR };
 /** У субтитра вид общий на дорожку: сменился он, значит сменился и слой. */
 const captionLayers = new WeakMap<Item, { style: CaptionStyle | undefined; lane: number; made: Layer }>();
-const captionArt = (content: string, s: CaptionStyle, seq: Sequence): Art => ({
-  text: { content, style: s.style, align: s.align, leading: s.leading, width: (s.width * seq.width) / seq.height },
-  graphic: { decor: s.decor, plate: s.plate, knockout: false, anim: {} },
-  dock: { side: s.dock, margin: s.margin },
-});
+/** Текст реплики со стилем дорожки, цветом говорящего, выделенными словами и подсветкой слова, которое звучит (TX-23). */
+export function captionArt(c: NonNullable<Item['caption']>, s: CaptionStyle, seq: Pick<Sequence, 'width' | 'height'>): Art {
+  const voice = c.speaker !== undefined ? s.speakers?.[c.speaker] : undefined;
+  const style = voice ? { ...s.style, fill: solid(voice) } : s.style;
+  const tokens = tokensOf(c.content);
+  const keys = s.keywords ? (c.keys ?? []).filter((k) => k < tokens.length) : [];
+  const runs = (fill: string | null) => [...new Set(keys)].sort((a, b) => a - b).flatMap((k) => [{ to: tokens[k]!.from, style: {} }, { to: tokens[k]!.to, style: { fill: solid(fill ?? s.keywords!.color), ...(s.keywords!.weight ? { weight: s.keywords!.weight } : {}) } }]);
+  const text = { content: c.content, style, align: s.align, leading: s.leading, width: (s.width * seq.width) / seq.height, ...(keys.length ? { runs: runs(null) } : {}) };
+  const art: Art = { text, graphic: { decor: s.decor, plate: s.plate, knockout: false, anim: {} }, dock: { side: s.dock, margin: s.margin } };
+  const { active } = s;
+  if (!active || !c.words || c.words.length !== tokens.length) return art;
+  const lit: Art = {
+    byWord: true,
+    text: { ...text, style: { ...style, fill: solid(active.color) }, ...(keys.length ? { runs: runs(active.color) } : {}) },
+    graphic: { ...art.graphic, plate: null, ...(active.box ? { decor: [] } : {}) },
+    ...(active.box ? { chip: { color: active.box, padX: s.style.size * 0.16, padY: s.style.size * 0.04, radius: s.style.size * 0.18 } } : {}),
+  };
+  return { ...art, spell: { words: c.words, lit, scale: active.scale } };
+}
 
 const flat = (a: Animatable<number> | undefined, v: number) => !a || (!a.keys?.length && a.value === v);
 const plain = (s: Strip | undefined) => !s || (flat(s.gain, 1) && flat(s.pan, 0) && !s.effects.length && !s.sends.length && !s.out);
@@ -127,7 +141,7 @@ export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: 
       let c = captionLayers.get(i);
       if (!c || c.style !== style || c.lane !== top) {
         const look: Look = { kind: 'graphic', motion: i.motion, opacity: i.opacity, blend: i.blend, effects: i.effects.filter((x) => x.enabled), masks: i.masks };
-        captionLayers.set(i, (c = { style, lane: top, made: { ...span(i, none, undefined), name: '', lane: top, ...PLAIN, look, art: captionArt(i.caption.content, style ?? defaultCaptionStyle(), seq) } }));
+        captionLayers.set(i, (c = { style, lane: top, made: { ...span(i, none, undefined), name: '', lane: top, ...PLAIN, look, art: captionArt(i.caption, style ?? defaultCaptionStyle(), seq) } }));
       }
       scene.layers.push(c.made);
       continue;
