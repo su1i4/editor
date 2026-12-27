@@ -35,7 +35,7 @@ function probe() {
   setInterval(() => {
     const now = read();
     const [wall, context, stamp] = [now.wall - last.wall, now.context - last.context, now.stamp - last.stamp];
-    if (events.length < 400 && (Math.abs(context - wall) > 15 || Math.abs(stamp) > 10 || Math.abs(now.latency - last.latency) > 12 || wall > 120)) {
+    if (events.length < 400 && (Math.abs(stamp) > 5 || Math.abs(now.latency - last.latency) > 25 || wall > 200)) {
       const r = (x: number) => Math.round(x * 10) / 10;
       events.push({ at: r(player.position() / S), wallMs: r(wall), contextMs: r(context), stampMs: r(stamp), latencyMs: r(now.latency), wasMs: r(last.latency), usedMs: r(player.mixer.latency * 1000), stampAt: r(now.stampAt), state: ctx.state });
     }

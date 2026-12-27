@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createReadStream, createWriteStream, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -45,9 +46,9 @@ const flags = ['--autoplay-policy=no-user-gesture-required', '--disable-backgrou
 const launch = () => puppeteer.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' as const }), headless: false, defaultViewport: null, protocolTimeout: 15 * 60_000, args: flags });
 
 /** Память всех процессов этого Chrome, МБ. */
-function memory(browser: Browser): Record<string, number> {
+async function memory(browser: Browser): Promise<Record<string, number>> {
   const root = browser.process()!.pid!;
-  const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,rss=,command='], { maxBuffer: 1 << 26 }).toString().split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m) => m !== null);
+  const rows = (await promisify(execFile)('ps', ['-axo', 'pid=,ppid=,rss=,command='], { maxBuffer: 1 << 26 })).stdout.split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m) => m !== null);
   const mine = new Set([root]);
   for (let grew = true; grew;) { grew = false; for (const m of rows) if (mine.has(+m[2]!) && !mine.has(+m[1]!)) { mine.add(+m[1]!); grew = true; } }
   const out: Record<string, number> = { total: 0 };
@@ -124,7 +125,7 @@ if (MODE === 'long') {
       const s = await call('longState');
       if (s.failure || !s.playing) throw new Error(s.failure || `Плеер остановился на ${s.at} с`);
       const d = s.stats.dropped;
-      long.samples.push({ at: Math.round(s.at), expected: s.stats.expected, lost: d.decoder + d.gpu + d.thread, dropped: d, driftMs: s.stats.clockErrorMs, openFrames: s.stats.openFrames, memory: memory(browser) });
+      long.samples.push({ at: Math.round(s.at), expected: s.stats.expected, lost: d.decoder + d.gpu + d.thread, dropped: d, driftMs: s.stats.clockErrorMs, openFrames: s.stats.openFrames, memory: await memory(browser) });
     }
     clearInterval(witness);
     report.lags = lags;
@@ -144,7 +145,7 @@ if (MODE === 'long') {
       original: await part('3 слоя, оригинал 4K', () => call('playback', { kind: 'main', proxy: false, seconds: Math.min(12, PLAY) })),
       response: await part('Старт и перемотка', () => call('response', { starts: Number(process.env.STARTS ?? 10), seeks: Number(process.env.SEEKS ?? 30) })),
       export: await part('Экспорт', () => call('export', { seconds: Number(process.env.EXPORT ?? 10) })),
-      memory: memory(browser),
+      memory: await memory(browser),
       leakedFrames: await call('leaks').catch(() => null),
     })));
   }

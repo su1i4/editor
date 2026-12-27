@@ -12,7 +12,7 @@ const SAMPLE_RATE = 48_000;
 const LOOKAHEAD_SECONDS = 1.5;
 const FILL_MS = 200;
 /** Запас звуковой карты. Самый короткий ('interactive', около 8 мс) рвётся от любой заминки компьютера, а картинка эту задержку всё равно учитывает. */
-const BUFFER_SECONDS = 0.04;
+const BUFFER_SECONDS = 0.02;
 /** Столько сэмплов исходника читаем за раз и столько готового звука отдаём. */
 const BLOCK = SAMPLE_RATE;
 const PIECE = SAMPLE_RATE / 2;
@@ -154,10 +154,24 @@ export class AudioMixer {
     return this.steady.push(this.ctx!.outputLatency, performance.now()) || this.ctx!.baseLatency || 0;
   }
 
+  /**
+   * Какое место графа слышно прямо сейчас, в секундах. currentTime прыгает целыми буферами,
+   * а метка вывода идёт ровно, поэтому сначала верим ей. Где её нет, считаем через задержку.
+   */
+  get heard(): number {
+    const ctx = this.ctx!;
+    const rough = ctx.currentTime - this.latency;
+    const { contextTime = 0, performanceTime = 0 } = ctx.getOutputTimestamp?.() ?? {};
+    if (!(contextTime > 0 && performanceTime > 0)) return rough;
+    const exact = contextTime + (performance.now() - performanceTime) / 1000;
+    // Метка застыла или врёт: такое бывает сразу после смены устройства.
+    return Math.abs(exact - rough) < 0.15 ? exact : rough;
+  }
+
   /** Тик, который слышно прямо сейчас. */
   get audibleTick(): Tick {
     const { at, tick, rate } = this.timing;
-    return tick + (this.contextTime - this.latency - at) * rate * TICKS_PER_SECOND;
+    return tick + (this.heard - at) * rate * TICKS_PER_SECOND;
   }
 
   /** Правка во время игры: меняются только затронутые клипы. */

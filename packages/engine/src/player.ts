@@ -137,7 +137,7 @@ export class Player {
 
       const at = this.mixer.contextTime + 0.01;
       startAudio(at);
-      const wallAt = wallNow() + (at - this.mixer.contextTime + this.mixer.latency) * 1000;
+      const wallAt = wallNow() + (at - this.mixer.heard) * 1000;
       const shown = new Promise<number>((r) => (this.firstFrame = r));
       this.send({ type: 'start', tick: startTick, at: wallAt, rate, end });
       this.tick = startTick;
