@@ -205,7 +205,7 @@ function finish(stop = '') {
       '| Секунда | Потеряно | Уход, мс | Память, МБ | Кадров открыто |', '|---|---|---|---|---|', ...long.samples.filter((_, i) => i % 3 === 0).map((s) => `| ${s.at} | ${s.lost} | ${n(s.driftMs)} | ${s.memory.total} | ${s.openFrames} |`), '');
   }
   const ev = report.clockEvents as { at: number }[] | undefined;
-  if (ev) lines.push('## Часы звука', '', `Событий: ${ev.length}`, '', ...ev.slice(0, 40).map((e) => `- \`${JSON.stringify(e)}\``), '');
+  if (ev) lines.push('## Часы звука', '', `Событий: ${ev.length}`, '', ...ev.slice(0, 120).map((e) => `- \`${JSON.stringify(e)}\``), '');
   if (report.export) lines.push('## Экспорт минуты', '', `\`${JSON.stringify(report.export)}\``, '');
   const text = lines.join('\n');
   writeFileSync(path.join(outDir, 'bench.md'), text);

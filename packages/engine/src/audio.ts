@@ -1,3 +1,4 @@
+import { SteadyLatency } from './latency';
 import { crossfade, fadeAt, type FadeShape, TICKS_PER_SECOND, ticksToSeconds, type Tick } from '@editor/schema';
 import { AudioBufferSink, type Input, type WrappedAudioBuffer } from 'mediabunny';
 import { Chain, type Pull } from './dsp/chain.ts';
@@ -145,9 +146,10 @@ export class AudioMixer {
     return this.ctx!.currentTime;
   }
 
+  private readonly steady = new SteadyLatency();
   /** Задержка от графа до колонок: картинка должна ждать именно слышимый звук. */
   get latency(): number {
-    return this.ctx!.outputLatency || this.ctx!.baseLatency || 0;
+    return this.steady.push(this.ctx!.outputLatency, performance.now()) || this.ctx!.baseLatency || 0;
   }
 
   /** Тик, который слышно прямо сейчас. */

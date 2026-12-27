@@ -24,20 +24,20 @@ async function sources(): Promise<Record<string, SourceSpec>> {
 }
 
 let player: Player;
-type ClockEvent = { at: number; wallMs: number; contextMs: number; stampMs: number; latencyMs: number; wasMs: number; state: string };
+type ClockEvent = { at: number; wallMs: number; contextMs: number; stampMs: number; latencyMs: number; wasMs: number; usedMs: number; stampAt: number; state: string };
 let events: ClockEvent[] = [];
 /** Часы звука раз в 50 мс. Запоминаем места, где они пошли не вровень с настоящим временем или сменилась задержка. */
 function probe() {
   const { ctx } = player.mixer.clock;
-  const read = () => { const s = ctx.getOutputTimestamp(); return { wall: performance.now(), context: ctx.currentTime * 1000, stamp: s.contextTime! * 1000 - s.performanceTime!, latency: player.mixer.latency * 1000 }; };
+  const read = () => { const s = ctx.getOutputTimestamp(); return { wall: performance.now(), context: ctx.currentTime * 1000, stamp: s.contextTime! * 1000 - s.performanceTime!, latency: ctx.outputLatency * 1000, stampAt: s.performanceTime! }; };
   events = [];
   let last = read();
   setInterval(() => {
     const now = read();
     const [wall, context, stamp] = [now.wall - last.wall, now.context - last.context, now.stamp - last.stamp];
-    if (events.length < 400 && (Math.abs(context - wall) > 15 || Math.abs(stamp) > 10 || Math.abs(now.latency - last.latency) > 5 || wall > 120)) {
+    if (events.length < 400 && (Math.abs(context - wall) > 15 || Math.abs(stamp) > 10 || Math.abs(now.latency - last.latency) > 12 || wall > 120)) {
       const r = (x: number) => Math.round(x * 10) / 10;
-      events.push({ at: r(player.position() / S), wallMs: r(wall), contextMs: r(context), stampMs: r(stamp), latencyMs: r(now.latency), wasMs: r(last.latency), state: ctx.state });
+      events.push({ at: r(player.position() / S), wallMs: r(wall), contextMs: r(context), stampMs: r(stamp), latencyMs: r(now.latency), wasMs: r(last.latency), usedMs: r(player.mixer.latency * 1000), stampAt: r(now.stampAt), state: ctx.state });
     }
     last = now;
   }, 50);
