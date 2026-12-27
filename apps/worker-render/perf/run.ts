@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createReadStream, createWriteStream, statSync, writeFileSync, appendFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, readdirSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { cpus, platform, release, totalmem } from 'node:os';
@@ -144,10 +144,13 @@ function busy(trace: Uint8Array): string[] {
 }
 
 if (MODE === 'first') {
-  for (let i = 0; i < RUNS * 2; i++) {
+  // macOS помнит собранные шейдеры между запусками. Стираем: у человека первый раз всегда холодный.
+  const cache = platform() === 'darwin' ? execFileSync('getconf', ['DARWIN_USER_CACHE_DIR']).toString().trim() : '';
+  for (let i = 0; i < RUNS * 2 + 2; i++) {
     const idle = i % 2 ? 2500 : 0;
+    if (cache) for (const d of readdirSync(cache).filter((x) => /chrome|metal/i.test(x))) { if (i < 2) say(`кеш: ${d}`); rmSync(path.join(cache, d), { recursive: true, force: true }); }
     await part(`Первая игра, пауза ${idle}`, () => session(async (call, _browser, page) => {
-      const traced = i < 4;
+      const traced = i < 6;
       if (traced) await page.tracing.start({ categories: ['toplevel', 'gpu', 'gpu.dawn', 'media', 'viz', 'devtools.timeline', 'blink.user_timing', 'v8', 'loading', 'cc'] });
       const r = await call('first', { idle, seconds: 3 });
       const show = (x: { dropped: object; places: object; lostPercent: number }) => JSON.stringify([x.dropped, x.places]);
