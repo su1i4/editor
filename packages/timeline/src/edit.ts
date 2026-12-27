@@ -8,6 +8,8 @@ const id = z.string().min(1).max(64);
 const tick = z.int();
 const seq = { sequenceId: id };
 const ids = z.array(id).min(1);
+/** Тиков в одном сэмпле 48 кГц. */
+const SAMPLE = 5;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 // ---------- вставка ----------
@@ -164,11 +166,13 @@ export const moveItems = defineCommand({
     /** На сколько дорожек вверх для видео и вниз для звука. */
     lanes: z.object({ video: z.int(), audio: z.int(), caption: z.int() }).partial().default({}),
     mode: z.enum(['overwrite', 'insert']).default('overwrite'),
+    fine: z.boolean().default(false),
   }),
   run(doc, a, ctx) {
     const e = new SequenceEdit(doc, a.sequenceId, ctx);
     const items = e.editable(a.ids);
-    const delta = Math.max(e.snap(a.delta), -Math.min(...items.map((i) => i.start)));
+    const fine = a.fine && items.every((i) => e.track(i.trackId).kind === 'audio');
+    const delta = Math.max(fine ? Math.round(a.delta / SAMPLE) * SAMPLE : e.snap(a.delta), -Math.min(...items.map((i) => i.start)));
     const lanes = { video: e.tracks('video'), audio: e.tracks('audio'), caption: e.tracks('caption') };
     const shift = { video: 0, audio: 0, caption: 0 };
     for (const kind of ['video', 'audio', 'caption'] as const) {
@@ -229,13 +233,15 @@ const edge = z.enum(['start', 'end']);
 /** TL-13 и обычная подрезка края. Сдвиг упирается в исходник, соседа и длину в один кадр. */
 export const trimItems = defineCommand({
   id: 'timeline.trimItems',
-  args: z.object({ ...seq, ids, edge, delta: tick, ripple: z.boolean() }),
+  args: z.object({ ...seq, ids, edge, delta: tick, ripple: z.boolean(), /** До сэмпла, а не до кадра (AU-04). Только звук: картинка живёт на кадрах. */ fine: z.boolean().default(false) }),
   run(doc, a, ctx) {
     const e = new SequenceEdit(doc, a.sequenceId, ctx);
     const edgeOf = (i: Item) => (a.edge === 'start' ? i.start : endOf(i));
     const all = e.editable(a.ids);
     // Сдвиг возможен только от одной точки: берём клипы, край которых совпадает с первым.
     const items = a.ripple ? all.filter((i) => edgeOf(i) === edgeOf(all[0]!)) : all;
+    const fine = a.fine && !a.ripple && items.every((i) => e.track(i.trackId).kind === 'audio');
+    const least = fine ? SAMPLE * 48 : e.step;
     const own = new Set(items.map((i) => i.id));
     let lo = -Infinity;
     let hi = Infinity;
@@ -244,10 +250,10 @@ export const trimItems = defineCommand({
       if (a.edge === 'start') {
         const prev = e.before(i);
         lo = Math.max(lo, -h.head, a.ripple ? -Infinity : (prev ? endOf(prev) : 0) - i.start);
-        hi = Math.min(hi, i.duration - e.step);
+        hi = Math.min(hi, i.duration - least);
       } else {
         const next = e.after(i);
-        lo = Math.max(lo, e.step - i.duration);
+        lo = Math.max(lo, least - i.duration);
         hi = Math.min(hi, h.tail, a.ripple || !next ? Infinity : next.start - endOf(i));
       }
     }
@@ -260,7 +266,7 @@ export const trimItems = defineCommand({
       if (a.edge === 'start') hi = Math.min(hi, room);
       else lo = Math.max(lo, -room);
     }
-    const delta = clamp(e.snap(a.delta), lo, hi);
+    const delta = clamp(fine ? Math.round(a.delta / SAMPLE) * SAMPLE : e.snap(a.delta), lo, hi);
     if (!delta) return doc;
     for (const i of items) {
       if (a.edge === 'end') e.put(e.cutTail(i, -delta));

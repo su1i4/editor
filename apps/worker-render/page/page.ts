@@ -72,14 +72,9 @@ const page = {
         const end = Math.min(task.to, t + step);
         const n = Math.ceil((end - t) / 5);
         const mix = await mixer.render(scene, t, end);
-        const out = new Float32Array(n * 2);
-        if (mix) {
-          const [l, r] = [mix.getChannelData(0), mix.getChannelData(1)];
-          for (let i = 0; i < n; i++) {
-            out[i * 2] = l[i]!;
-            out[i * 2 + 1] = r[i]!;
-          }
-        }
+        const count = scene.mix?.wide ? 6 : 2;
+        const out = new Float32Array(n * count);
+        if (mix) for (let c = 0; c < count; c++) { const x = mix.getChannelData(c); for (let i = 0; i < n; i++) out[i * count + c] = x[i]!; }
         await send('/sound', new Uint8Array(out.buffer));
       }
     } finally {

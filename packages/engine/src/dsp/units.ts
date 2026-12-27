@@ -1,5 +1,6 @@
 import type { SoundEffectType } from '@editor/schema';
 import { Convolver } from './fft.ts';
+import { Dereverb, Enhance, Multiband, VoiceClean } from './voice.ts';
 import { Filter, RATE, SLOPES, type FilterKind } from './filters.ts';
 
 /** Значение параметра в этот момент. */
@@ -455,6 +456,10 @@ export function makeUnit(type: SoundEffectType, seed: number, files: Impulses): 
     case 'gate': return new Gate(false);
     case 'expander': return new Gate(true);
     case 'deesser': return new Deesser();
+    case 'multiband': return new Multiband();
+    case 'voiceClean': return new VoiceClean();
+    case 'dereverb': return new Dereverb();
+    case 'enhance': return new Enhance(new Compressor(), new Deesser());
     case 'reverb': return new Reverb();
     case 'impulse': return new Impulse(files);
     case 'repeat': return new Echo();

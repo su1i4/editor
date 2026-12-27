@@ -35,6 +35,11 @@ export class Chain {
     this.warm = this.units.length ? WARM + Math.max(0, ...this.units.map((u) => tailOf(u.e))) : 0;
   }
 
+  /** Те же эффекты с другими числами: хвосты и огибающие не прерываются. */
+  tune(effects: Effect[]): void {
+    for (const u of this.units) u.e = effects.find((e) => e.id === u.e.id) ?? u.e;
+  }
+
   async render(from: number, count: number): Promise<Float32Array[]> {
     if (this.at !== from) {
       // Начали с середины: прогоняем вхолостую то, что было раньше.

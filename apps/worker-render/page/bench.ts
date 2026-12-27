@@ -63,29 +63,31 @@ const bench = {
   },
 };
 /** Тот же ролик дважды: как слышит человек и как уходит в экспорт. Возвращает оба звука. */
-const sound = async (o: { audio: AudioClip[]; files: Record<string, string>; seconds: number; from?: number }) => {
+const sound = async (o: { audio: AudioClip[]; files: Record<string, string>; seconds: number; from?: number; mix?: Scene['mix'] }) => {
   const mixer = new AudioMixer();
-  const scene: Scene = { width: 16, height: 16, fps: { num: 30, den: 1 }, duration: o.seconds * 240_000, layers: [], audio: o.audio };
+  const scene: Scene = { width: 16, height: 16, fps: { num: 30, den: 1 }, duration: o.seconds * 240_000, layers: [], audio: o.audio, ...(o.mix ? { mix: o.mix } : {}) };
+  const wide = o.mix?.wide ? 6 : 2;
+  const blank = () => Array.from({ length: wide }, () => new Float32Array(o.seconds * 48_000));
   mixer.setSources(Object.fromEntries(Object.entries(o.files).map(([k, v]) => [k, new File([bytes(v)], k)])));
   const from = o.from ?? 0;
-  const parts: [Float32Array, Float32Array] = [new Float32Array(o.seconds * 48_000), new Float32Array(o.seconds * 48_000)];
+  const parts = blank();
   // Экспорт идёт участками по 1,7 с: на стыках не должно быть ничего слышно.
   for (let t = from; t < o.seconds * 240_000; t += 408_000) {
     const mix = await mixer.render(scene, t, Math.min(o.seconds * 240_000, t + 408_000));
-    if (mix) for (const c of [0, 1]) parts[c]!.set(mix.getChannelData(c), (t - from) / 5);
+    if (mix) for (let c = 0; c < wide; c++) parts[c]!.set(mix.getChannelData(c), (t - from) / 5);
   }
   await mixer.unlock();
   const { ctx } = mixer.clock;
-  const code = "registerProcessor('tap', class extends AudioWorkletProcessor { process([i]) { this.port.postMessage([currentFrame, i[0] ? i[0].slice() : new Float32Array(128), (i[1] ?? i[0]) ? (i[1] ?? i[0]).slice() : new Float32Array(128)]); return true; } });";
+  const code = "registerProcessor('tap', class extends AudioWorkletProcessor { process([i]) { this.port.postMessage([currentFrame, i.map((x) => x.slice())]); return true; } });";
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
   const begin = await mixer.prepare(scene, from);
-  const tap = new AudioWorkletNode(ctx, 'tap', { numberOfOutputs: 0, channelCount: 2, channelCountMode: 'explicit' });
-  const live: [Float32Array, Float32Array] = [new Float32Array(o.seconds * 48_000), new Float32Array(o.seconds * 48_000)];
+  const tap = new AudioWorkletNode(ctx, 'tap', { numberOfOutputs: 0, channelCount: wide, channelCountMode: 'explicit' });
+  const live = blank();
   const at = ctx.currentTime + 0.4;
   const zero = Math.round(at * 48_000);
   // Номер куска иногда отстаёт на один, но никогда не спешит.
   let next = -128;
-  tap.port.onmessage = ({ data: [frame, l, r] }) => { next = Math.max(frame, next + 128); [l, r].forEach((x: Float32Array, c) => x.forEach((v, i) => { const k = next + i - zero; if (k >= 0 && k < live[c]!.length) live[c]![k] = v; })); };
+  tap.port.onmessage = ({ data: [frame, all] }) => { next = Math.max(frame, next + 128); all.forEach((x: Float32Array, c: number) => x.forEach((v, i) => { const k = next + i - zero; if (k >= 0 && k < live[c]!.length) live[c]![k] = v; })); };
   (mixer as unknown as { master: GainNode }).master.connect(tap);
   begin(at);
   const watch = setInterval(() => mixer.meters.read(), 100);

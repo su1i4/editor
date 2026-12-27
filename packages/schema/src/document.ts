@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TICKS_PER_SECOND } from './time.js';
-import { CHANNEL_MODES, FADE_SHAPES } from './sound.js';
+import { CHANNEL_MODES, FADE_SHAPES, SOUND_ROLES } from './sound.js';
 import { captionStyleSchema, graphicSchema, shapeSchema, textSchema } from './title.js';
 
 /** Формат проекта, раздел 20 ТЗ. Меняешь форму документа: подними версию и допиши миграцию. */
@@ -141,6 +141,8 @@ export const itemSchema = z.object({
     channels: z.enum(CHANNEL_MODES).optional(),
     /** Высота в полутонах, скорость при этом та же. */
     pitch: z.number().min(-24).max(24).optional(),
+    /** Что это за звук (AU-20). */
+    role: z.enum(SOUND_ROLES).optional(),
   }).optional(),
   text: textSchema.optional(),
   shape: shapeSchema.optional(),
@@ -150,6 +152,24 @@ export const itemSchema = z.object({
   grades: z.object({ active: id, list: z.array(gradeSchema.extend({ id, name: z.string().max(100) })).min(1).max(MAX_GRADES) }).optional(),
   caption: z.object({ content: z.string(), language: z.string(), speaker: z.string().optional() }).optional(),
 });
+
+/** Как ведёт себя ручка микшера во время игры: читает, пишет всегда, пишет пока держат, пишет с касания до остановки (AU-06). */
+export const AUTOMATION_MODES = ['read', 'write', 'touch', 'latch'] as const;
+export type AutomationMode = (typeof AUTOMATION_MODES)[number];
+/** Полоса микшера (AU-05): у дорожки, субмикса и мастера она одна и та же. Время ключей: тики секвенции. */
+export const stripSchema = z.object({
+  gain: num, pan: num,
+  /** 5.1: 0 спереди, 1 сзади; доля центра; громкость баса в сабвуфере. */
+  depth: num.optional(), center: num.optional(), lfe: num.optional(),
+  /** До ручки громкости. */
+  effects: z.array(effectSchema).max(50),
+  sends: z.array(z.object({ to: id, gain: num, /** До ручки громкости дорожки. */ pre: z.boolean() })).max(16),
+  /** Субмикс. Нет: сразу в мастер. */
+  out: id.optional(),
+  mode: z.enum(AUTOMATION_MODES).optional(),
+});
+export const busSchema = stripSchema.extend({ id, name: z.string().max(200), muted: z.boolean() });
+export const MAX_BUSES = 16;
 
 export const trackSchema = z.object({
   id,
@@ -163,6 +183,8 @@ export const trackSchema = z.object({
   /** У дорожки субтитров: язык и вид. */
   language: z.string().max(20).optional(),
   captions: captionStyleSchema.optional(),
+  /** У звуковой дорожки. Нет: ручка на нуле, обработки нет. */
+  mix: stripSchema.optional(),
 });
 
 export const transitionSchema = z.object({
@@ -183,7 +205,7 @@ export const markerSchema = z.object({
   duration: tick,
   name: z.string().max(200),
   color: z.string().max(32),
-  kind: z.enum(['note', 'task', 'chapter']),
+  kind: z.enum(['note', 'task', 'chapter', 'beat']),
   note: z.string().max(5000),
 });
 
@@ -201,6 +223,8 @@ export const sequenceSchema = z.object({
   items: z.record(id, itemSchema),
   transitions: z.record(id, transitionSchema),
   markers: z.record(id, markerSchema),
+  buses: z.record(id, busSchema).optional(),
+  master: stripSchema.optional(),
   linkedTo: z.object({ sequenceId: id, overrides: z.array(z.string()) }).optional(),
 });
 
@@ -240,6 +264,8 @@ export type Track = z.infer<typeof trackSchema>;
 export type Item = z.infer<typeof itemSchema>;
 export type Effect = z.infer<typeof effectSchema>;
 export type Mask = z.infer<typeof maskSchema>;
+export type Strip = z.infer<typeof stripSchema>;
+export type Bus = z.infer<typeof busSchema>;
 export type Tracker = z.infer<typeof trackerSchema>;
 export type Motion = z.infer<typeof motionSchema>;
 export type Marker = z.infer<typeof markerSchema>;

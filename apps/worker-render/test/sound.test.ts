@@ -47,3 +47,20 @@ test('с середины звучит то же самое, что и с нач
   assert.ok(gap(all.made[0]!.subarray(3 * RATE), part.live[0]!, 0, 2.9 * RATE) < -60);
   assert.ok(gap(part.made[0]!, part.live[0]!, 0, 2.9 * RATE) < -90);
 });
+
+test('микшер: субмиксы, посылы, автоматизация и 5.1 в экспорте те же, что на слух', { timeout: 120_000 }, async () => {
+  const strip = (id: string, more: object = {}) => ({ id, muted: false, gain: { value: 1 }, pan: { value: 0 }, effects: [], sends: [], out: 'master', ...more });
+  const keys = (v: number[]) => ({ value: v[0], keys: v.map((x, i) => ({ t: i * 1.5 * T, v: x, interp: 'linear' })) });
+  const audio = [clip({ track: 'A1', work: { effects: [fx('voiceClean')], pan: { value: 0 } } }), clip({ id: 'd', track: 'A2', start: T, duration: 4 * T, sourceIn: 3 * T })];
+  const mix = (wide: boolean) => ({
+    wide,
+    tracks: [strip('A1', { gain: keys([1, 0.3, 0.8, 0.5]), effects: [fx('multiband')], sends: [{ to: 'hall', gain: { value: 0.4 }, pre: false }], ...(wide ? { center: { value: 0.7 }, lfe: { value: 0.5 } } : {}) }), strip('A2', { pan: keys([-0.8, 0.8]), out: 'group', ...(wide ? { depth: { value: 0.6 } } : {}) })],
+    buses: [strip('hall', { effects: [fx('reverb', { mix: 100 })] }), strip('group', { gain: { value: 0.7 }, effects: [fx('compressor')] })],
+    master: strip('master', { out: '', effects: [fx('limiter', { ceiling: -1 })] }),
+  });
+  for (const wide of [false, true]) {
+    const r = await run({ audio, seconds: 6, mix: mix(wide) });
+    assert.equal(r.made.length, wide ? 6 : 2);
+    r.made.forEach((x, c) => { assert.ok(top(x) > 0.01, `канал ${c} молчит`); assert.ok(gap(r.live[c]!, x) < -90, `wide ${wide}, канал ${c}: ${gap(r.live[c]!, x)} дБ`); });
+  }
+});

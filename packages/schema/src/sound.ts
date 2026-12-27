@@ -1,7 +1,7 @@
 import type { ParamDef } from './effects.js';
 
 /** Обработка звука (12.2). Сами фильтры лежат в engine/src/dsp. Частоты в герцах, времена в миллисекундах, уровни в децибелах. */
-export const SOUND_GROUPS = ['tone', 'dynamics', 'space', 'design'] as const;
+export const SOUND_GROUPS = ['tone', 'dynamics', 'voice', 'space', 'design'] as const;
 export type SoundGroup = (typeof SOUND_GROUPS)[number];
 export type SoundDef = { group: SoundGroup; params: Record<string, ParamDef> };
 
@@ -34,6 +34,14 @@ const defs = {
   gate: { group: 'dynamics', params: { threshold: db(-90, 0, -45), attack: ms(0.1, 100, 2), hold: ms(0, 1000, 80), release: ms(5, 2000, 120), range: db(-90, 0, -60) } },
   expander: { group: 'dynamics', params: { threshold: db(-80, 0, -40), ratio: n(1, 10, 2, 0.1), attack: ms(0.1, 200, 5), release: ms(5, 2000, 150), range: db(-60, 0, -24) } },
   deesser: { group: 'dynamics', params: { freq: hz(6000, 2000, 14_000), threshold: db(-60, 0, -30), strength: pct(60) } },
+  /** Три полосы сжимаются порознь: бас не давит на голос. */
+  multiband: { group: 'dynamics', params: { low: hz(180, 40, 1000), high: hz(3500, 1000, 12_000),
+    lowThreshold: db(-60, 0, -24), lowRatio: n(1, 20, 3, 0.1), lowGain: db(-24, 24, 0), midThreshold: db(-60, 0, -24), midRatio: n(1, 20, 2.5, 0.1), midGain: db(-24, 24, 0),
+    highThreshold: db(-60, 0, -28), highRatio: n(1, 20, 2.5, 0.1), highGain: db(-24, 24, 0), attack: ms(0.1, 200, 12), release: ms(5, 2000, 140) } },
+  // голос
+  voiceClean: { group: 'voice', params: { strength: pct(70), floor: db(-60, 0, -24), smooth: pct(50) } },
+  dereverb: { group: 'voice', params: { strength: pct(60), tail: n(0.1, 3, 0.6, 0.05, 'с') } },
+  enhance: { group: 'voice', params: { clarity: pct(50), warmth: pct(30), level: pct(50), deess: pct(40) } },
   // пространство
   reverb: { group: 'space', params: { size: pct(60), decay: n(0.1, 10, 1.8, 0.1, 'с'), damping: pct(45), predelay: ms(0, 200, 15), width: pct(100), mix: pct(25) } },
   impulse: { group: 'space', params: { space: choice('hall', 'room', 'hall', 'church', 'plate', 'spring', 'file'), file: { type: 'sound', value: '' }, predelay: ms(0, 200, 0), mix: pct(30) } },
@@ -48,6 +56,16 @@ const defs = {
 } as const satisfies Record<string, SoundDef>;
 export type SoundEffectType = keyof typeof defs;
 export const SOUND_EFFECTS: Record<SoundEffectType, SoundDef> = defs;
+/** AU-20. Для каждого типа: к какой громкости вести и какие ручки показать. Ручка это параметр обычного эффекта. */
+export const SOUND_ROLES = ['speech', 'music', 'sfx', 'ambience'] as const;
+export type SoundRole = (typeof SOUND_ROLES)[number];
+export const ROLE_TARGET: Record<SoundRole, number> = { speech: -16, music: -20, sfx: -18, ambience: -30 };
+export const ROLE_KNOBS: Record<SoundRole, readonly { knob: string; type: SoundEffectType; param: string; from: number; to: number }[]> = {
+  speech: [{ knob: 'clean', type: 'voiceClean', param: 'strength', from: 0, to: 100 }, { knob: 'dry', type: 'dereverb', param: 'strength', from: 0, to: 100 }, { knob: 'clear', type: 'enhance', param: 'clarity', from: 0, to: 100 }],
+  music: [{ knob: 'even', type: 'multiband', param: 'midRatio', from: 1, to: 6 }, { knob: 'wide', type: 'widen', param: 'width', from: 100, to: 200 }],
+  sfx: [{ knob: 'punch', type: 'compressor', param: 'ratio', from: 1, to: 8 }, { knob: 'room', type: 'reverb', param: 'mix', from: 0, to: 60 }],
+  ambience: [{ knob: 'far', type: 'lowpass', param: 'freq', from: 16_000, to: 800 }, { knob: 'wide', type: 'widen', param: 'width', from: 100, to: 200 }],
+};
 export const SOUND_EFFECT_TYPES = Object.keys(defs) as SoundEffectType[];
 export const isSoundEffect = (type: string): type is SoundEffectType => Object.hasOwn(SOUND_EFFECTS, type);
 

@@ -4,7 +4,7 @@ import { AudioMixer } from './audio';
 import { ExportFailure } from './frames';
 import { LoudnessMeter } from './loudness';
 import type { Luts, SourceSpec } from './protocol';
-import { audioOf, impulsesOf, sourceOfSpan, type Scene } from './scene';
+import { audioOf, impulsesOfScene, sourceOfSpan, type Scene } from './scene';
 import type { FontBytes } from './text';
 import { inputFrom, type MediaLocation } from './source';
 
@@ -44,6 +44,8 @@ export class ExportProblem extends Error {
   }
 }
 
+const channelsOf = (b: AudioBuffer) => Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c));
+
 type Hooks = { onProgress?: (v: number) => void; signal?: AbortSignal };
 
 /**
@@ -54,7 +56,7 @@ export async function soundFiles(scene: Scene, sources: Record<string, SourceSpe
   const clips = audioOf(scene).filter((c) => c.gain > 0);
   const names = new Set(clips.map(sourceOfSpan));
   // Импульс комнаты мог пропасть: ролик без него выйдет, просто без этого эха.
-  const rooms = new Set(impulsesOf(clips).filter((id) => !names.has(id)));
+  const rooms = new Set(impulsesOfScene(scene).filter((id) => !names.has(id)));
   const look = async (at: MediaLocation): Promise<'ok' | 'silent' | 'bad'> => {
     const input = inputFrom(at);
     try {
@@ -106,7 +108,7 @@ function start<T extends ExportEvent>(request: ExportMessage, mixer: AudioMixer 
       else if (data.type === 'error') fail(new ExportProblem(data.code, data.message));
       else if (data.type === 'sound') {
         mixer!.render(scene, data.from, data.to).then((mix) => {
-          const channels = mix && [mix.getChannelData(0).slice(), mix.getChannelData(1).slice()];
+          const channels = mix && channelsOf(mix).map((c) => c.slice());
           worker.postMessage({ type: 'sound', channels } satisfies ExportMessage, channels ? channels.map((c) => c.buffer) : []);
         }, (e: unknown) => fail(new ExportProblem('MEDIA_UNREADABLE', String(e))));
       } else finish(() => resolve(data as T));
@@ -156,7 +158,7 @@ export async function measureScene(a: { scene: Scene; sources: Record<string, So
       o.signal?.throwIfAborted();
       const mix = await mixer.render(a.scene, t, Math.min(a.to, t + step));
       const n = Math.ceil((Math.min(a.to, t + step) - t) / 5);
-      meter.push(mix ? [mix.getChannelData(0), mix.getChannelData(1)] : [new Float32Array(n), new Float32Array(n)]);
+      meter.push(mix ? channelsOf(mix) : [new Float32Array(n), new Float32Array(n)]);
       o.onProgress?.((t - a.from) / (a.to - a.from));
     }
   } catch (e) {
@@ -176,13 +178,14 @@ export async function measureClips(scene: Scene, ids: readonly string[], sources
   try {
     for (const c of audioOf(scene).filter((x) => ids.includes(x.id))) {
       const { cross: _cross, pad: _pad, ...rest } = c;
-      const one: Scene = { ...scene, layers: [], audio: [{ ...rest, fadeIn: 0, fadeOut: 0 }] };
+      const { mix: _strips, ...bare } = scene;
+      const one: Scene = { ...bare, layers: [], audio: [{ ...rest, fadeIn: 0, fadeOut: 0 }] };
       mixer.setSources(await soundFiles(one, sources, false));
       const meter = new LoudnessMeter();
       const step = 10 * 240_000;
       for (let t = c.start; t < c.start + c.duration; t += step) {
         const mix = await mixer.render(one, t, Math.min(c.start + c.duration, t + step));
-        if (mix) meter.push([mix.getChannelData(0), mix.getChannelData(1)]);
+        if (mix) meter.push(channelsOf(mix));
       }
       out.push({ id: c.id, lufs: meter.integrated, peakDb: meter.peakDb });
     }

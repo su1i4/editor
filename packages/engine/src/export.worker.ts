@@ -10,6 +10,7 @@ import {
   Mp4OutputFormat, Output, Quality, StreamTarget, VideoSampleSink, VideoSampleSource, WavOutputFormat, WebMOutputFormat, type StreamTargetChunk, type VideoEncodingConfig, type VideoSample,
 } from 'mediabunny';
 import type { ExportEvent, ExportMessage, ExportRequest } from './export';
+import { downmix } from './dsp/mix';
 import { ExportFailure, FramePipeline } from './frames';
 import type { Scene } from './scene';
 import { frameLedger, refreshUrls } from './source';
@@ -41,7 +42,7 @@ const askSound = (from: Tick, to: Tick) =>
 /** Отдаёт звук кодировщику немного впереди картинки, весь ролик в памяти не держит. */
 class SoundFeed {
   private at: Tick;
-  constructor(private readonly source: AudioSampleSource, private readonly from: Tick, private readonly to: Tick) {
+  constructor(private readonly source: AudioSampleSource, private readonly from: Tick, private readonly to: Tick, private readonly count: number) {
     this.at = from;
   }
   async upTo(tick: Tick): Promise<void> {
@@ -49,9 +50,9 @@ class SoundFeed {
       const end = Math.min(this.to, this.at + SOUND_SECONDS * 240_000);
       const length = Math.ceil(ticksToSeconds(end - this.at) * RATE);
       const channels = await askSound(this.at, end);
-      const data = new Float32Array(length * 2);
-      channels?.forEach((c, i) => data.set(c.subarray(0, length), i * length));
-      const sample = new AudioSample({ data, format: 'f32-planar', numberOfChannels: 2, sampleRate: RATE, timestamp: Math.round(ticksToSeconds(this.at - this.from) * RATE) / RATE });
+      const data = new Float32Array(length * this.count);
+      (channels && this.count === 2 ? downmix(channels) : channels)?.forEach((c, i) => data.set(c.subarray(0, length), i * length));
+      const sample = new AudioSample({ data, format: 'f32-planar', numberOfChannels: this.count, sampleRate: RATE, timestamp: Math.round(ticksToSeconds(this.at - this.from) * RATE) / RATE });
       await this.source.add(sample);
       sample.close();
       this.at = end;
@@ -59,14 +60,16 @@ class SoundFeed {
   }
 }
 
-async function soundSource(settings: ResolvedExport): Promise<AudioSampleSource> {
+/** MP3 шесть каналов не умеет, остальные форматы умеют. */
+const soundChannels = (r: ExportRequest): number => (r.scene.mix?.wide && EXPORT_FORMATS[r.settings.format].audio !== 'mp3' ? 6 : 2);
+async function soundSource(settings: ResolvedExport, numberOfChannels: number): Promise<AudioSampleSource> {
   const codec = EXPORT_FORMATS[settings.format].audio!;
   // Firefox и часть сборок Chrome на Linux не кодируют AAC, а MP3 и FLAC не умеет ни один браузер.
-  if (codec === 'aac' && !(await canEncodeAudio('aac'))) registerAacEncoder();
+  if (codec === 'aac' && !(await canEncodeAudio('aac', { numberOfChannels, sampleRate: RATE }))) registerAacEncoder();
   if (codec === 'mp3' && !(await canEncodeAudio('mp3'))) registerMp3Encoder();
   if (codec === 'flac' && !(await canEncodeAudio('flac'))) registerFlacEncoder();
   const lossless = codec === 'pcm-s24' || codec === 'flac';
-  return new AudioSampleSource({ codec, ...(lossless ? {} : { quality: new Quality({ bitrate: settings.audioKbps * 1000 }) }) });
+  return new AudioSampleSource({ codec, ...(lossless ? {} : { quality: new Quality({ bitrate: settings.audioKbps * 1000 * (numberOfChannels > 2 ? 2 : 1) }) }) });
 }
 
 // ---------- куда пишем ----------
@@ -214,9 +217,9 @@ async function exportMedia(r: ExportRequest): Promise<Extract<ExportEvent, { typ
     }
     let feed: SoundFeed | null = null;
     if (sound) {
-      const audio = await soundSource(s);
+      const audio = await soundSource(s, soundChannels(r));
       output.addAudioTrack(audio, { maximumPacketCount: Math.ceil((seconds * RATE) / 480) + 100 });
-      feed = new SoundFeed(audio, r.from, r.to);
+      feed = new SoundFeed(audio, r.from, r.to, soundChannels(r));
     }
     await output.start();
     lap('open');

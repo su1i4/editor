@@ -1,5 +1,6 @@
-import { defaultCaptionStyle, secondsToTicks, ticksToSeconds, isSoundEffect, transitionDef, type Analysis, type CaptionStyle, type Item, type ProjectDoc, type Sequence, type Transition } from '@editor/schema';
+import { defaultCaptionStyle, secondsToTicks, ticksToSeconds, isSoundEffect, transitionDef, type Analysis, type Animatable, type CaptionStyle, type Strip, type Item, type ProjectDoc, type Sequence, type Transition } from '@editor/schema';
 import { steadyPath, type Steady } from './vision/steady';
+import { MASTER, type Mix, type StripMix } from './dsp/mix';
 import { matteId, NEUTRAL_COLOR, shownFrom, shownTo, sourceTickAt, type Art, type AudioClip, type Crossing, type Crossings, type Layer, type Look, type Scene, type Span } from './scene';
 
 type Edges = { in?: Transition; out?: Transition };
@@ -48,6 +49,31 @@ const captionArt = (content: string, s: CaptionStyle, seq: Sequence): Art => ({
   dock: { side: s.dock, margin: s.margin },
 });
 
+const flat = (a: Animatable<number> | undefined, v: number) => !a || (!a.keys?.length && a.value === v);
+const plain = (s: Strip | undefined) => !s || (flat(s.gain, 1) && flat(s.pan, 0) && !s.effects.length && !s.sends.length && !s.out);
+const stripOf = (id: string, s: Strip | undefined, muted: boolean): StripMix => ({
+  id, muted, gain: s?.gain ?? { value: 1 }, pan: s?.pan ?? { value: 0 }, depth: s?.depth, center: s?.center, lfe: s?.lfe,
+  effects: s?.effects.filter((x) => x.enabled && isSoundEffect(x.type)) ?? [], sends: s?.sends ?? [], out: s?.out ?? MASTER,
+});
+/** Микшер секвенции или null: ручки на нуле, и клипы играют напрямую. */
+function mixOf(seq: Sequence, heard: ReadonlySet<string>, always: boolean): Mix | null {
+  const tracks = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => t.kind === 'audio');
+  const wide = seq.audio.layout === '5.1';
+  const buses = Object.values(seq.buses ?? {});
+  if (!always && !wide && !buses.length && plain(seq.master) && tracks.every((t) => plain(t.mix))) return null;
+  // Субмикс стоит раньше тех, в кого он играет.
+  const order: StripMix[] = [];
+  const all = new Map(buses.map((b) => [b.id, stripOf(b.id, b, b.muted)]));
+  const visit = (b: StripMix, path: Set<string>) => {
+    if (order.includes(b) || path.has(b.id)) return;
+    const from = [...all.values()].filter((x) => x.out === b.id || x.sends.some((s) => s.to === b.id));
+    for (const x of from) visit(x, new Set([...path, b.id]));
+    if (!order.includes(b)) order.push(b);
+  };
+  for (const b of all.values()) visit(b, new Set());
+  return { wide, tracks: tracks.map((t) => stripOf(t.id, t.mix, !heard.has(t.id))), buses: order, master: { ...stripOf(MASTER, seq.master, false), out: '' } };
+}
+
 /** Клип без обработки остаётся на быстром пути: его куски уходят в звуковую карту как есть. */
 function workOf(i: Item): Pick<AudioClip, 'work'> {
   const effects = i.effects.filter((x) => x.enabled && isSoundEffect(x.type));
@@ -67,7 +93,7 @@ export function steadyOf(i: Item, a: Analysis, e: Edges = {}, limit?: number): S
 }
 
 /** Переводит секвенцию проекта в то, что понимает плеер. */
-export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: boolean; /** Титр, который сейчас набирают: показываем его без анимации. */ calm?: string | undefined } = {}): Scene {
+export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: boolean; /** Титр, который сейчас набирают: показываем его без анимации. */ calm?: string | undefined; /** Открыт микшер: столбики нужны всем полосам, даже нетронутым. */ mixer?: boolean } = {}): Scene {
   const videos = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => t.kind === 'video');
   const captions = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => o.captions !== false && t.kind === 'caption' && !t.hidden && !t.muted);
   const audios = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => t.kind === 'audio');
@@ -85,9 +111,11 @@ export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: 
     if (t.fromItemId) at(t.fromItemId).out = t;
     if (t.toItemId) at(t.toItemId).in = t;
   }
+  const mix = mixOf(seq, heard, !!o.mixer);
+  const audible = o.mixer ? new Set(audios.map((t) => t.id)) : heard;
   const none: Edges = {};
 
-  const scene: Scene = { width: seq.width, height: seq.height, fps: seq.fps, duration: 0, layers: [], audio: [] };
+  const scene: Scene = { width: seq.width, height: seq.height, fps: seq.fps, duration: 0, layers: [], audio: [], ...(mix ? { mix } : {}) };
   for (const i of Object.values(seq.items)) {
     scene.duration = Math.max(scene.duration, i.start + i.duration);
     if (!i.enabled) continue;
@@ -133,8 +161,9 @@ export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: 
       if (file) scene.layers.push(cached(silhouettes, i, `${place}/${file.id}`, e, file.duration, () => ({
         ...span(i, e, file.duration), id: matteId(i.id), sourceId: file.id, sourceIn: i.sourceIn - secondsToTicks(Number(cutter.params.from?.value ?? 0)), name: '', lane: lane + 0.5, helper: true, ...PLAIN,
       })));
-    } else if (heard.has(i.trackId)) {
+    } else if (audible.has(i.trackId)) {
       scene.audio!.push(cached(sounds, i, 0, e, limit, () => ({
+        track: i.trackId,
         ...span(i, e, limit), gain: i.audio?.gain.keys?.length ? 1 : (i.audio?.gain.value ?? 1), fadeIn: i.audio?.fadeIn ?? 0, fadeOut: i.audio?.fadeOut ?? 0, keepPitch: i.time.keepPitch ?? true,
         ...(i.audio?.fadeInShape ? { fadeInShape: i.audio.fadeInShape } : {}), ...(i.audio?.fadeOutShape ? { fadeOutShape: i.audio.fadeOutShape } : {}), ...(i.audio?.pitch ? { pitch: i.audio.pitch } : {}),
         ...workOf(i),

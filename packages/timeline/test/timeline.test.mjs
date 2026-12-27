@@ -258,6 +258,19 @@ test('10 000 случайных операций: без наложений и �
           [t.editGraphic, { ids: all.length ? all : ['none'], anim: { in: null } }], [t.editShape, { ids: all.length ? all : ['none'], patch: { width: r.int(1, 50) } }],
           ...(() => { const c = Object.values(s.items).filter((i) => i.caption); return c.length > 1 ? [[t.mergeCaptions, { ids: [c[0].id, c[1].id] }], [t.splitCaption, { itemId: c[0].id, char: 1 }], [t.addCaption, { trackId: c[0].trackId, at: time(), duration: 90_000, content: 'xy' }]] : []; })(),
         ]),
+        ...Array(2).fill(() => {
+          const buses = Object.keys(s.buses ?? {});
+          const strip = r.pick([...tracks, ...buses, 'master']);
+          const to = r.pick([...buses, 'none']);
+          return r.pick([
+            [t.setStrip, { strip, param: r.pick(['gain', 'pan', 'lfe']), value: r.int(0, 10) / 5, at: time() }], [t.addBus, { name: 'B' }], [t.addBus, { name: 'C' }], [t.removeBus, { busId: to }], [t.updateBus, { busId: to, muted: true }],
+            [t.setRoute, { strip, out: r.chance(0.2) ? null : to }], [t.setSend, { strip, to, gain: r.chance(0.2) ? null : 0.5 }],
+            [t.writeStrip, { strip, writes: [{ param: 'gain', from: 0, to: time(), keys: [{ t: r.int(0, 9999), v: 1 }, { t: time(), v: 0 }] }] }], [t.setAutomation, { strip, mode: r.pick(['read', 'latch']) }],
+            [t.setStripEffects, { strip, effects: [t.newEffect('eq', 'q', 1)] }], [t.setLayout, { layout: r.pick(['stereo', '5.1']) }], [t.setRole, { ids: some(), role: r.pick(['speech', null]) }],
+            [t.duck, { ids: some(), speech: [{ from: time(), to: time() }], depth: 10, attack: 9000, release: 40_000 }], [t.setBeats, { from: 0, to: time(), at: [time(), time()] }], [t.layOnBeats, { ids: some(), beats: [time(), time(), time()] }],
+            [t.trimItems, { ids: one(), edge: r.pick(['start', 'end']), delta: delta(), ripple: false, fine: true }], [t.moveItems, { ids: one(), delta: delta(), fine: true }],
+          ]);
+        }),
         () => [r.pick([t.linkItems, t.unlinkItems, t.groupItems, t.ungroupItems]), { ids: some() }],
         () => [t.pasteItems, { at: time(), mode: r.pick(['insert', 'overwrite']), items: all.slice(0, 2).map((i) => ({ ...s.items[i], start: 0, trackId: tracks[r.int(0, 1) + (s.tracks[s.items[i].trackId].kind === 'audio' ? 3 : 0)] })).filter((i, x, l) => l.findIndex((y) => y.trackId === i.trackId) === x) }],
       ])();
@@ -654,4 +667,98 @@ test('маска пером, трекинг, правка на середине,
   assert.equal(b.doc.analyses, undefined);
   b.run(t.setMatte, { itemId: id, matte: null }).run(t.removeTracker, { itemId: id, trackerId: 'p' }).run(t.setMaskTrack, { itemId: id, maskId: oval, track: null });
   assert.ok(!own().matte && !own().trackers && !own().masks[2].track);
+});
+
+const seqOf = (b) => b.doc.sequences[b.id];
+const valid = (b) => { projectDocSchema.parse(b.doc); assert.deepEqual(checkInvariants(b.doc), []); };
+test('микшер: ручки, эффекты, субмиксы без колец, удаление субмикса', () => {
+  const b = three();
+  b.run(t.setStrip, { strip: b.A1, param: 'gain', value: 0.5, at: 0 }).run(t.setStrip, { strip: 'master', param: 'pan', value: 9, at: 0 });
+  assert.equal(seqOf(b).tracks[b.A1].mix.gain.value, 0.5);
+  assert.equal(seqOf(b).master.pan.value, 1);
+  b.fails(t.setStrip, { strip: b.V1, param: 'gain', value: 1, at: 0 }, 'NOT_FOUND');
+  b.run(t.addBus, { name: 'Голоса' }).run(t.addBus, { name: 'Зал' });
+  const [x, y] = Object.keys(seqOf(b).buses);
+  b.run(t.setRoute, { strip: b.A1, out: x }).run(t.setRoute, { strip: x, out: y }).run(t.setSend, { strip: b.A2, to: y, gain: 0.3 });
+  b.fails(t.setRoute, { strip: y, out: x }, 'BLOCKED');
+  b.fails(t.setSend, { strip: y, to: y, gain: 1 }, 'BLOCKED');
+  b.fails(t.setSend, { strip: 'master', to: y, gain: 1 }, 'BLOCKED');
+  b.run(t.setStripEffects, { strip: x, effects: [t.newEffect('compressor', 'e1', 1)] });
+  b.fails(t.setStripEffects, { strip: x, effects: [t.newEffect(EFFECT_TYPES[0], 'e2', 1)] }, 'NOT_FOUND');
+  valid(b);
+  b.run(t.removeBus, { busId: y });
+  assert.equal(seqOf(b).buses[x].out, undefined);
+  assert.deepEqual(seqOf(b).tracks[b.A2].mix.sends, []);
+  b.run(t.removeBus, { busId: x }).run(t.setLayout, { layout: '5.1' });
+  assert.equal(seqOf(b).tracks[b.A1].mix.out, undefined);
+  valid(b);
+  b.run(t.updateTrack, { trackId: b.A1, patch: { locked: true } });
+  b.fails(t.setStrip, { strip: b.A1, param: 'gain', value: 1, at: 0 }, 'LOCKED');
+});
+test('автоматизация: запись заменяет свой отрезок, остальное не трогает', () => {
+  const b = three();
+  const w = (from, to, keys) => b.run(t.writeStrip, { strip: b.A1, writes: [{ param: 'gain', from: from * F, to: to * F, keys: keys.map(([k, v]) => ({ t: k * F, v })) }] });
+  w(0, 100, [[0, 1], [50, 0.2], [100, 1]]);
+  w(40, 60, [[40, 0.5], [60, 0.6]]);
+  const g = () => seqOf(b).tracks[b.A1].mix.gain;
+  assert.deepEqual(g().keys.map((k) => [k.t / F, k.v]), [[0, 1], [40, 0.5], [60, 0.6], [100, 1]]);
+  b.run(t.setStrip, { strip: b.A1, param: 'gain', value: 0.9, at: 80 * F });
+  assert.equal(g().keys.length, 5);
+  b.run(t.setAutomation, { strip: b.A1, mode: 'touch' });
+  valid(b);
+  w(0, 1000, []);
+  assert.equal(g().keys, undefined);
+});
+/** Одна песня на второй звуковой дорожке. */
+const music = (len) => { const b = setup(); return b.run(t.placeClips, { at: 0, mode: 'overwrite', clips: [{ trackId: b.A2, mediaRefId: 'song', sourceIn: 100 * F, duration: len * F, audio: true }] }); };
+test('подрезка звука до сэмпла, картинка остаётся на кадрах (AU-04)', () => {
+  const b = music(50);
+  const id = b.at(b.A2, 0);
+  b.run(t.trimItems, { ids: [id], edge: 'start', delta: 1237, ripple: false, fine: true });
+  const i = () => seqOf(b).items[id];
+  assert.deepEqual([i().start, i().sourceIn, i().duration], [1235, 100 * F + 1235, 50 * F - 1235]);
+  b.run(t.moveItems, { ids: [id], delta: -11, fine: true });
+  assert.equal(i().start, 1225);
+  b.run(t.trimItems, { ids: [id], edge: 'end', delta: 1237, ripple: false });
+  assert.equal((i().duration + 1235) % F, 0);
+  valid(b);
+  b.av(200, 'v', 0, 20);
+  const v = b.at(b.V1, 0);
+  b.run(t.moveItems, { ids: [v], delta: 1237, fine: true });
+  assert.equal(seqOf(b).items[v].start, 200 * F);
+});
+test('приглушение музыки под речь ключами (AU-21)', () => {
+  const b = music(250);
+  const id = b.at(b.A2, 0);
+  const go = (more) => b.run(t.duck, { ids: [id], speech: [{ from: 50 * F, to: 80 * F }, { from: 82 * F, to: 100 * F }, { from: 200 * F, to: 400 * F }], depth: 12, attack: 5 * F, release: 10 * F, ...more });
+  go();
+  const g = () => seqOf(b).items[id].audio.gain;
+  const low = 10 ** (-12 / 20);
+  const at = (f) => valueAt(g(), f * F);
+  assert.deepEqual([at(0), at(45), at(60), at(81), at(100), at(110), at(150), at(249)].map((v) => Math.round(v * 1000)), [1, 1, low, low, low, 1, 1, low].map((v) => Math.round(v * 1000)));
+  assert.equal(g().keys.length, 6);
+  // Повторный запуск с другой глубиной считается от прежней громкости, а не от приглушённой.
+  go({ depth: 6 });
+  assert.equal(Math.round(at(60) * 1000), Math.round(1000 * 10 ** (-6 / 20)));
+  assert.equal(at(0), 1);
+  valid(b);
+  b.run(t.setRole, { ids: [id], role: 'music' });
+  assert.equal(seqOf(b).items[id].audio.role, 'music');
+  go({ speech: [] });
+  assert.equal(g().keys, undefined);
+  valid(b);
+});
+test('удары: маркеры и раскладка клипов (AU-23)', () => {
+  const b = three();
+  const at = [0, 30, 60, 90, 120].map((x) => x * F);
+  b.run(t.setBeats, { from: 0, to: 200 * F, at });
+  b.run(t.setBeats, { from: 0, to: 200 * F, at });
+  assert.equal(Object.values(seqOf(b).markers).filter((m) => m.kind === 'beat').length, 5);
+  b.run(t.layOnBeats, { ids: Object.keys(seqOf(b).items), beats: at });
+  assert.equal(b.show(b.V1), '0+30@100 30+30@300 60+30@500');
+  assert.equal(b.show(b.A1), b.show(b.V1));
+  // Клипы короче доли тянутся до удара, пока есть материал.
+  b.run(t.layOnBeats, { ids: Object.keys(seqOf(b).items), beats: [0, 80 * F, 160 * F, 240 * F] });
+  assert.equal(b.show(b.V1), '0+80@100 80+80@300 160+80@500');
+  valid(b);
 });

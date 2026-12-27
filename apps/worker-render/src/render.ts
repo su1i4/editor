@@ -127,7 +127,7 @@ export async function render(o: RenderInput): Promise<string> {
   const out = path.join(dir, `out.${f.ext}`);
   await run('ffmpeg', [
     '-hide_banner', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list,
-    ...(s.sound ? ['-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', soundFile, '-map', '0:v', '-map', '1:a', ...audioArgs(s)] : []),
+    ...(s.sound ? ['-f', 'f32le', '-ar', '48000', '-ac', o.document.sequences[o.sequenceId]!.audio.layout === '5.1' ? '6' : '2', '-i', soundFile, '-map', '0:v', '-map', '1:a', ...audioArgs(s)] : []),
     '-c:v', 'copy', ...(s.format === 'hevc' ? ['-tag:v', 'hvc1'] : []), ...(f.ext === 'mp4' ? ['-video_track_timescale', String(s.fps.num), '-movflags', '+faststart'] : []), out,
   ], signal);
   await verify(out, total, ticksToSeconds(o.to - o.from), s, signal);

@@ -1,4 +1,5 @@
 import type { Steady } from './vision/steady.ts';
+import type { Mix } from './dsp/mix.ts';
 import type { Work } from './dsp/chain.ts';
 import { sourceOffset, ticksToSeconds, type Animatable, type Effect, type FadeShape, type Item, type Mask, type Motion, type Rational, type SpeedCurve, type Tick, type Graphic, type Shape, type TextBlock } from '@editor/schema';
 
@@ -91,6 +92,8 @@ export type Layer = Span & {
 };
 
 export type AudioClip = Span & {
+  /** Дорожка: по ней микшер находит свою полосу. */
+  track?: string;
   gain: number; fadeIn: Tick; fadeOut: Tick; cross?: Crossings; keepPitch?: boolean;
   fadeInShape?: FadeShape; fadeOutShape?: FadeShape;
   /** Полутоны, 0 или нет: как в файле. */
@@ -108,6 +111,8 @@ export type Scene = {
   layers: Layer[];
   /** Звук секвенции. Без него играет звук самих слоёв. */
   audio?: AudioClip[];
+  /** Есть, если звуку нужен микшер: ручки, эффекты дорожек, субмиксы, 5.1. */
+  mix?: Mix;
 };
 
 export const NEUTRAL_COLOR: ColorSettings = { exposure: 0, contrast: 1, saturation: 1, temperature: 0 };
@@ -156,6 +161,13 @@ export function smoothAt(l: Layer, tick: Tick, frame: Tick, step: number): { sec
 /** Какие файлы нужны звуку: сами клипы и импульсы комнат. */
 export const impulsesOf = (clips: readonly AudioClip[]): string[] =>
   [...new Set(clips.flatMap((c) => c.work?.effects.flatMap((e) => (e.type === 'impulse' && e.params.space?.value === 'file' && e.params.file?.value ? [String(e.params.file.value)] : [])) ?? []))];
+
+/** То же вместе с эффектами на полосах микшера. */
+export const impulsesOfScene = (scene: Scene): string[] => {
+  const m = scene.mix;
+  const strips = m ? [...m.tracks, ...m.buses, m.master].map((s) => ({ work: { effects: s.effects, pan: { value: 0 } } }) as unknown as AudioClip) : [];
+  return impulsesOf([...audioOf(scene), ...strips]);
+};
 
 export const audioOf = (scene: Scene): AudioClip[] =>
   scene.audio ?? scene.layers.map((l) => ({ ...l, gain: l.volume, fadeIn: 0, fadeOut: 0 }));

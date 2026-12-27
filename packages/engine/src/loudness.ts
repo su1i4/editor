@@ -20,7 +20,9 @@ const BINS = 10_000;
 const lufs = (p: number) => -0.691 + 10 * Math.log10(p);
 
 export class LoudnessMeter {
-  private state = [0, 1].map(() => [0, 0, 0, 0]);
+  private state = Array.from({ length: 6 }, () => [0, 0, 0, 0]);
+  /** Вес каналов по стандарту: тылы громче, сабвуфер не считается. */
+  private static readonly WEIGHT = [1, 1, 1, 0, 1.41, 1.41];
   /** Последние три секунды по 100 мс. */
   private readonly steps: number[] = [];
   /** Все громкие блоки по ступеням в 0,01 LU: память одна и та же через минуту и через сутки. */
@@ -30,7 +32,7 @@ export class LoudnessMeter {
   private stale = false;
   private sum = 0;
   private count = 0;
-  private readonly past = [new Float64Array(12), new Float64Array(12)];
+  private readonly past = Array.from({ length: 6 }, () => new Float64Array(12));
   private at = 0;
   /** Наибольший сэмпл и наибольшее значение между сэмплами. */
   peak = 0;
@@ -39,7 +41,7 @@ export class LoudnessMeter {
   push(channels: readonly Float32Array[]): void {
     const n = channels[0]!.length;
     for (let i = 0; i < n; i++) {
-      for (let c = 0; c < 2; c++) {
+      for (let c = 0; c < Math.max(2, channels.length); c++) {
         const x = (channels[c] ?? channels[0]!)[i]!;
         const s = this.state[c]!;
         const level = Math.abs(x);
@@ -62,7 +64,7 @@ export class LoudnessMeter {
         const z = HIGHPASS.b0 * y + s[2]!;
         s[2] = HIGHPASS.b1 * y - HIGHPASS.a1 * z + s[3]!;
         s[3] = HIGHPASS.b2 * y - HIGHPASS.a2 * z;
-        this.sum += z * z;
+        this.sum += z * z * LoudnessMeter.WEIGHT[c]!;
       }
       this.at = (this.at + 1) % 12;
       if (++this.count === STEP) {

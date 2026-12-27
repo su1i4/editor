@@ -2,6 +2,7 @@ import { SteadyLatency } from './latency';
 import { crossfade, fadeAt, type FadeShape, TICKS_PER_SECOND, ticksToSeconds, type Tick } from '@editor/schema';
 import { AudioBufferSink, type Input, type WrappedAudioBuffer } from 'mediabunny';
 import { Chain, type Pull } from './dsp/chain.ts';
+import { MixEngine, type StripLevel, type StripParam } from './dsp/mix.ts';
 import { level, type Impulses } from './dsp/units.ts';
 import { audioOf, impulsesOf, offsetOf, shownFrom, shownTo, sourceOfSpan, type AudioClip, type Scene } from './scene';
 import { inputFrom, type MediaLocation, originOf } from './source';
@@ -17,9 +18,14 @@ const BUFFER_SECONDS = 0.02;
 const BLOCK = SAMPLE_RATE;
 const PIECE = SAMPLE_RATE / 2;
 const TICKS_PER_SAMPLE = TICKS_PER_SECOND / SAMPLE_RATE;
+/** Микшер отдаёт звук кусками по четверти секунды и держит впереди чуть больше полусекунды. */
+const STREAM = SAMPLE_RATE / 4;
+const STREAM_AHEAD = 0.55;
+const SWAP = 0.015;
+type Queued = { from: number; count: number; node: AudioBufferSourceNode; gain: GainNode; end: number };
 
 /** origin: метка начала файла, её вычитаем, как и у картинки. */
-type Sound = { input: Input; sink: AudioBufferSink; origin: number; blocks: Map<number, Promise<AudioBuffer>> };
+type Sound = { input: Input; sink: AudioBufferSink; origin: number; blocks: Map<number, Promise<AudioBuffer>>; /** Каналов в файле. */ channels: number };
 type Opened = { at: MediaLocation; source: Promise<Sound | null> };
 type Iterator = AsyncGenerator<WrappedAudioBuffer, void, unknown>;
 /** Клип, который сейчас звучит или вот-вот начнётся. */
@@ -97,7 +103,7 @@ export class AudioMixer {
       const source = (async () => {
         const input = inputFrom(at);
         const track = await input.getPrimaryAudioTrack();
-        if (track && (await track.canDecode())) return { input, sink: new AudioBufferSink(track), origin: await originOf(input), blocks: new Map() };
+        if (track && (await track.canDecode())) return { input, sink: new AudioBufferSink(track), origin: await originOf(input), blocks: new Map(), channels: await track.getNumberOfChannels() };
         input.dispose();
         return null;
       })();
@@ -120,8 +126,11 @@ export class AudioMixer {
     const ctx = this.ctx!;
     const run = this.run;
     this.master = ctx.createGain();
+    // Шесть колонок бывает не у всех: лишнее браузер сам сведёт в стерео.
+    ctx.destination.channelCount = Math.min(scene.mix?.wide ? 6 : 2, ctx.destination.maxChannelCount);
     this.master.connect(ctx.destination);
-    this.meters.attach(ctx, this.master);
+    this.meters.attach(ctx, this.master, scene.mix?.wide ? 6 : 2);
+    if (scene.mix && rate > 0 && rate <= 2) return this.stream(ctx, scene, tick, rate, run);
     // Назад и быстрее 2x звука нет, но часы всё равно идут от звуковой карты.
     this.clips = rate > 0 && rate <= 2 ? audioOf(scene) : [];
     const heads = this.clips.filter((c) => shownFrom(c) <= tick && shownTo(c) > tick).map((c) => ({ voice: this.addVoice(ctx, this.master!, c), clip: c }));
@@ -139,6 +148,124 @@ export class AudioMixer {
       this.timer = setInterval(() => this.fill(), FILL_MS);
     };
   }
+
+  // ---------- живой микшер ----------
+
+  /** Готовые куски микса, которые уже стоят в очереди звуковой карты. */
+  private live: { engine: MixEngine; scene: Scene; next: number; queue: Set<Queued>; wide: boolean } | null = null;
+  private readonly holds = new Map<string, number>();
+
+  private async stream(ctx: AudioContext, scene: Scene, tick: Tick, rate: number, run: number): Promise<(at: number) => void> {
+    const from = Math.floor(tick / TICKS_PER_SAMPLE);
+    const engine = await this.engineOf(scene);
+    this.holds.forEach((v, k) => engine.held.set(k, v));
+    const first = await engine.read(from, STREAM);
+    return (at) => {
+      if (run !== this.run) return;
+      this.timing = { at, tick, rate };
+      const live = (this.live = { engine, scene, next: from + STREAM, queue: new Set<Queued>(), wide: scene.mix!.wide });
+      this.queue(ctx, live, from, first);
+      this.timer = setInterval(() => {}, 1e6);
+      void this.pump(ctx, live, run);
+    };
+  }
+  private async pump(ctx: AudioContext, live: NonNullable<AudioMixer['live']>, run: number): Promise<void> {
+    while (run === this.run && this.live === live) {
+      const ahead = this.timeOf(live.next * TICKS_PER_SAMPLE) - ctx.currentTime;
+      if (ahead > STREAM_AHEAD) { await new Promise((r) => setTimeout(r, 40)); continue; }
+      // Не успели: догоняем часы, а не тянем опоздание за собой.
+      if (ahead < 0.02) live.next = Math.floor((this.timing.tick + (ctx.currentTime + 0.08 - this.timing.at) * this.timing.rate * TICKS_PER_SECOND) / TICKS_PER_SAMPLE);
+      const at = live.next;
+      const x = await live.engine.read(at, STREAM).catch((e: unknown) => { console.error(e); return null; });
+      if (run !== this.run || this.live !== live) return;
+      live.next = at + STREAM;
+      if (x) this.queue(ctx, live, at, x);
+    }
+  }
+  /** Ставит кусок в очередь. late: взамен того, что уже звучит, с коротким переходом. */
+  private queue(ctx: AudioContext, live: NonNullable<AudioMixer['live']>, from: number, x: Float32Array[], late = false): void {
+    if (!this.master) return;
+    const { rate } = this.timing;
+    const at = this.timeOf(from * TICKS_PER_SAMPLE);
+    const start = Math.max(at, late ? ctx.currentTime + 0.01 : 0);
+    const end = at + x[0]!.length / SAMPLE_RATE / rate;
+    if (start >= end) return;
+    const node = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    node.buffer = bufferOf(x);
+    node.playbackRate.value = rate;
+    node.connect(gain).connect(this.master);
+    if (late && start > at) { gain.gain.setValueAtTime(0, start); gain.gain.linearRampToValueAtTime(1, start + SWAP); }
+    if (start < ctx.currentTime) node.start(0, (ctx.currentTime - at) * rate);
+    else node.start(start, (start - at) * rate);
+    const q: Queued = { from, count: x[0]!.length, node, gain, end };
+    live.queue.add(q);
+    node.onended = () => { live.queue.delete(q); gain.disconnect(); };
+  }
+  /** Ручку двинули: куски, которые ещё не прозвучали, перемешиваем заново. Эффекты при этом не считаются. */
+  private async remix(): Promise<void> {
+    const { live, ctx } = this;
+    if (!live || !ctx || this.remixing) { this.again = !!this.remixing; return; }
+    this.remixing = true;
+    const run = this.run;
+    try {
+      for (const q of [...live.queue].filter((v) => v.end > ctx.currentTime + 0.03).sort((a, b) => a.from - b.from)) {
+        const x = await live.engine.read(q.from, q.count);
+        if (run !== this.run || this.live !== live || !live.queue.has(q)) return;
+        const now = ctx.currentTime + 0.01;
+        this.queue(ctx, live, q.from, x, true);
+        const begins = this.timeOf(q.from * TICKS_PER_SAMPLE);
+        live.queue.delete(q);
+        if (begins >= now) { q.node.onended = null; q.node.stop(); q.gain.disconnect(); }
+        else { q.gain.gain.setValueAtTime(1, now); q.gain.gain.linearRampToValueAtTime(0, now + SWAP); q.node.stop(now + SWAP); }
+      }
+    } finally {
+      this.remixing = false;
+      if (this.again) { this.again = false; void this.remix(); }
+    }
+  }
+  private remixing = false;
+  private again = false;
+
+  /** Ручка под пальцем: слышно сразу, в проект попадёт, когда отпустят. null: отпустили. */
+  hold(strip: string, param: StripParam, value: number | null): void {
+    const key = `${strip}/${param}`;
+    for (const m of [this.holds, this.live?.engine.held]) { if (value === null) m?.delete(key); else m?.set(key, value); }
+    void this.remix();
+  }
+  /** Столбик полосы микшера в том месте, которое слышно. */
+  stripLevel(strip: string): StripLevel | null {
+    return this.live?.engine.levelAt(strip, this.audibleTick / TICKS_PER_SAMPLE) ?? null;
+  }
+  /** Настоящие сэмплы файла для крупной волны (AU-04). */
+  async peek(source: string, from: number, count: number): Promise<Float32Array[] | null> {
+    const s = await this.open(source).catch(() => null);
+    return s && samples(s, from, count);
+  }
+
+  private refresh(scene: Scene): void {
+    const { live, ctx } = this;
+    if (!live || !ctx) return;
+    const same = live.scene.audio!.length === scene.audio!.length && live.wide === scene.mix!.wide && live.scene.audio!.every((c, i) => { const d = scene.audio![i]!; return c === d || (c.track === d.track && c.gain === d.gain && sameSpan(c, d)); });
+    if (same && live.engine.update(scene.mix!)) { live.scene = scene; void this.remix(); return; }
+    // Поменялись клипы или состав эффектов: новый движок с этого места, старое пока доигрывает.
+    clearTimeout(this.rebuild);
+    const run = this.run;
+    this.rebuild = setTimeout(async () => {
+      const engine = await this.engineOf(scene);
+      this.holds.forEach((v, k) => engine.held.set(k, v));
+      const from = Math.floor((this.timing.tick + (ctx.currentTime + 0.3 - this.timing.at) * this.timing.rate * TICKS_PER_SECOND) / TICKS_PER_SAMPLE);
+      const x = await engine.read(from, STREAM).catch(() => null);
+      if (!x || run !== this.run || !this.live) return;
+      const old = this.live;
+      const next = (this.live = { engine, scene, next: from + STREAM, queue: new Set<Queued>(), wide: scene.mix!.wide });
+      const swap = Math.max(ctx.currentTime + 0.01, this.timeOf(from * TICKS_PER_SAMPLE));
+      for (const q of old.queue) { q.gain.gain.setValueAtTime(1, swap); q.gain.gain.linearRampToValueAtTime(0, swap + SWAP); q.node.stop(swap + SWAP); }
+      this.queue(ctx, next, from, x, true);
+      void this.pump(ctx, next, run);
+    }, 120);
+  }
+  private rebuild: ReturnType<typeof setTimeout> | undefined;
 
   /** Часы звука для записи: граф и момент, когда начал звучать тик tick. */
   get clock(): { ctx: AudioContext; at: number; tick: Tick } {
@@ -177,6 +304,8 @@ export class AudioMixer {
   /** Правка во время игры: меняются только затронутые клипы. */
   update(scene: Scene): void {
     if (!this.timer) return;
+    if (!!scene.mix !== !!this.live) { void this.change(scene); return; }
+    if (scene.mix) return this.refresh(scene);
     if (this.timing.rate > 0 && this.timing.rate <= 2) this.clips = audioOf(scene);
     const next = new Map(this.clips.map((c) => [c.id, c]));
     for (const [id, v] of this.voices) {
@@ -189,6 +318,34 @@ export class AudioMixer {
       }
     }
     this.fill();
+  }
+
+  /** Микшер понадобился или стал не нужен на ходу: дальше играет другой способ, часы те же. */
+  private async change(scene: Scene): Promise<void> {
+    const ctx = this.ctx!;
+    const run = this.run;
+    if (!(this.timing.rate > 0 && this.timing.rate <= 2)) return;
+    if (scene.mix) {
+      const engine = await this.engineOf(scene);
+      const from = Math.floor((this.timing.tick + (ctx.currentTime + 0.3 - this.timing.at) * this.timing.rate * TICKS_PER_SECOND) / TICKS_PER_SAMPLE);
+      const x = await engine.read(from, STREAM);
+      if (run !== this.run || this.live) return;
+      for (const id of [...this.voices.keys()]) this.drop(id);
+      this.clips = [];
+      const live = (this.live = { engine, scene, next: from + STREAM, queue: new Set<Queued>(), wide: scene.mix.wide });
+      this.queue(ctx, live, from, x, true);
+      void this.pump(ctx, live, run);
+    } else {
+      this.silence();
+      clearInterval(this.timer);
+      this.clips = audioOf(scene);
+      this.fill();
+      this.timer = setInterval(() => this.fill(), FILL_MS);
+    }
+  }
+  private silence(): void {
+    for (const q of this.live?.queue ?? []) { q.node.onended = null; q.node.stop(); q.gain.disconnect(); }
+    this.live = null;
   }
 
   /** Крутят ручку эффекта: старый звук доигрывает, новый встаёт, когда ручку отпустили на миг. */
@@ -207,6 +364,8 @@ export class AudioMixer {
     this.run++;
     clearInterval(this.timer);
     this.timer = undefined;
+    clearTimeout(this.rebuild);
+    this.silence();
     for (const id of [...this.voices.keys()]) this.drop(id);
     this.master?.disconnect();
     this.master = null;
@@ -215,6 +374,7 @@ export class AudioMixer {
 
   dispose(): void {
     this.stop();
+    this.made = null;
     this.setSources({});
     void this.ctx?.close();
     this.ctx = null;
@@ -252,8 +412,28 @@ export class AudioMixer {
     return this.rooms;
   }
 
+  private async engineOf(scene: Scene): Promise<MixEngine> {
+    const mix = scene.mix!;
+    const clips = scene.audio ?? [];
+    const rooms = await this.impulses([...clips, ...[...mix.tracks, ...mix.buses, mix.master].map((s) => ({ work: { effects: s.effects, pan: { value: 0 } } }) as unknown as AudioClip)]);
+    const inputs = new Map(mix.tracks.map((t) => [t.id, () => trackPull(clips.filter((c) => c.track === t.id && c.gain > 0), (id) => this.open(id), (c) => this.impulses(c), mix.wide)] as const));
+    return new MixEngine(mix, inputs, rooms);
+  }
+  private made: { scene: Scene; engine: MixEngine; next: number } | null = null;
+
   /** Микс участка целиком, быстрее реального времени. Участки подряд продолжают друг друга. */
   async render(scene: Scene, from: Tick, to: Tick): Promise<AudioBuffer | null> {
+    if (scene.mix) {
+      const at = Math.round(from / TICKS_PER_SAMPLE);
+      const count = Math.ceil(ticksToSeconds(to - from) * SAMPLE_RATE);
+      if (this.made?.scene !== scene || this.made.next !== at) this.made = { scene, engine: await this.engineOf(scene), next: at };
+      const { engine } = this.made;
+      const out = Array.from({ length: scene.mix.wide ? 6 : 2 }, () => new Float32Array(count));
+      // Кусками по секунде: ленты дорожек не растут вместе с длиной участка.
+      for (let a = 0; a < count; a += BLOCK) (await engine.read(at + a, Math.min(BLOCK, count - a))).forEach((x, c) => out[c]!.set(x, a));
+      this.made.next = at + count;
+      return bufferOf(out);
+    }
     const clips = audioOf(scene).filter((c) => c.gain > 0 && shownFrom(c) < to && shownTo(c) > from);
     const ctx = new OfflineAudioContext(2, Math.ceil(ticksToSeconds(to - from) * SAMPLE_RATE), SAMPLE_RATE);
     this.timing = { at: 0, tick: from, rate: 1 };
@@ -447,11 +627,12 @@ export class AudioMixer {
 // ---------- звук с изменённым ходом времени ----------
 
 /** Секунда исходника номер n, уже в 48 кГц и в двух каналах. Чуть раньше начала декодируем для разгона кодека. */
-function block(s: Sound, n: number): Promise<AudioBuffer> {
-  let b = s.blocks.get(n);
+function block(s: Sound, n: number, wide = 2): Promise<AudioBuffer> {
+  const key = wide === 2 ? n : -1 - n;
+  let b = s.blocks.get(key);
   if (!b) {
     b = (async () => {
-      const ctx = new OfflineAudioContext(2, BLOCK, SAMPLE_RATE);
+      const ctx = new OfflineAudioContext(wide, BLOCK, SAMPLE_RATE);
       const chunks: WrappedAudioBuffer[] = [];
       for await (const c of s.sink.buffers(Math.max(0, n - 0.15) + s.origin, n + 1.02 + s.origin)) chunks.push(c);
       for (const c of join(chunks)) {
@@ -464,18 +645,18 @@ function block(s: Sound, n: number): Promise<AudioBuffer> {
       }
       return ctx.startRendering();
     })();
-    s.blocks.set(n, b);
-    b.catch(() => s.blocks.delete(n));
+    s.blocks.set(key, b);
+    b.catch(() => s.blocks.delete(key));
     if (s.blocks.size > 12) s.blocks.delete(s.blocks.keys().next().value!);
   }
   return b;
 }
-async function samples(s: Sound, from: number, count: number): Promise<Float32Array[]> {
-  const out = [new Float32Array(count), new Float32Array(count)];
+async function samples(s: Sound, from: number, count: number, wide = 2): Promise<Float32Array[]> {
+  const out = Array.from({ length: wide }, () => new Float32Array(count));
   for (let n = Math.max(0, Math.floor(from / BLOCK)); n * BLOCK < from + count; n++) {
-    const b = await block(s, n);
+    const b = await block(s, n, wide);
     const at = n * BLOCK - from;
-    for (let c = 0; c < 2; c++) {
+    for (let c = 0; c < wide; c++) {
       const data = b.getChannelData(c);
       out[c]!.set(data.subarray(Math.max(0, -at), Math.min(BLOCK, count - at)), Math.max(0, at));
     }
@@ -484,7 +665,7 @@ async function samples(s: Sound, from: number, count: number): Promise<Float32Ar
 }
 
 const bufferOf = (x: readonly Float32Array[]): AudioBuffer => {
-  const buffer = new AudioBuffer({ numberOfChannels: 2, length: x[0]!.length, sampleRate: SAMPLE_RATE });
+  const buffer = new AudioBuffer({ numberOfChannels: x.length, length: x[0]!.length, sampleRate: SAMPLE_RATE });
   x.forEach((c, i) => buffer.copyToChannel(c as Float32Array<ArrayBuffer>, i));
   return buffer;
 };
@@ -532,4 +713,52 @@ async function* pieces(work: Pull, clip: AudioClip, tick: Tick): Iterator {
     const length = Math.min(PIECE, end - at);
     yield { buffer: bufferOf(await work(at, length)), timestamp: at / SAMPLE_RATE, duration: length / SAMPLE_RATE };
   }
+}
+
+// ---------- микшер ----------
+
+/** Звук одной дорожки до её полосы: клипы на своих местах, с громкостью, затуханиями и переходами. */
+function trackPull(clips: readonly AudioClip[], open: (id: string) => Promise<Sound | null>, rooms: (c: AudioClip[]) => Promise<Impulses>, wide: boolean): Pull {
+  type Part = { clip: AudioClip; from: number; to: number; zero: number; pull: Promise<Pull | null> | null };
+  const parts = clips.map((clip): Part => ({ clip, zero: Math.round(clip.start / TICKS_PER_SAMPLE), from: Math.round(shownFrom(clip) / TICKS_PER_SAMPLE), to: Math.round(shownTo(clip) / TICKS_PER_SAMPLE), pull: null }));
+  const voice = async (clip: AudioClip): Promise<Pull | null> => {
+    const source = await open(sourceOfSpan(clip)).catch(() => null);
+    if (!source) return null;
+    // Настоящий 5.1 проходит насквозь, пока его не просят обработать.
+    if (wide && source.channels === 6 && !isWorked(clip) && (clip.speed ?? 1) === 1) { const base = Math.round(clip.sourceIn / TICKS_PER_SAMPLE); return (from, count) => samples(source, base + from, count, 6); }
+    return worker(source, clip, clip.work ? await rooms([clip]) : new Map());
+  };
+  return async (from, count) => {
+    const mine = parts.filter((p) => p.from < from + count && p.to > from);
+    for (const p of parts) if (p.pull && p.to < from - SAMPLE_RATE) p.pull = null;
+    const got = await Promise.all(mine.map(async (p) => {
+      const pull = await (p.pull ??= voice(p.clip));
+      const [a, b] = [Math.max(from, p.from), Math.min(from + count, p.to)];
+      return pull && { p, a, x: await pull(a - p.zero, b - a) };
+    }));
+    const out = Array.from({ length: got.some((g) => g && g.x.length === 6) ? 6 : 2 }, () => new Float32Array(count));
+    for (const g of got) {
+      if (!g) continue;
+      const { clip } = g.p;
+      const gain = envelope(clip);
+      for (let i = 0; i < g.x[0]!.length; i++) {
+        const k = gain((g.a + i) * TICKS_PER_SAMPLE);
+        for (let c = 0; c < g.x.length; c++) out[c]![g.a - from + i]! += g.x[c]![i]! * k;
+      }
+    }
+    return out;
+  };
+}
+/** Громкость клипа, его затухания и переходы в этот тик. */
+function envelope(c: AudioClip): (tick: Tick) => number {
+  const end = endOf(c);
+  const { in: into, out } = c.cross ?? {};
+  return (t) => {
+    let k = c.gain;
+    if (into) k *= t >= into.start + into.duration ? 1 : crossfade(into.type, Math.max(0, (t - into.start) / into.duration), true);
+    else if (c.fadeIn && t < c.start + c.fadeIn) k *= fadeAt(c.fadeInShape, (t - c.start) / c.fadeIn);
+    if (out) k *= t <= out.start ? 1 : crossfade(out.type, Math.min(1, (t - out.start) / out.duration), false);
+    else if (c.fadeOut && t > end - c.fadeOut) k *= fadeAt(c.fadeOutShape, (end - t) / c.fadeOut);
+    return k;
+  };
 }

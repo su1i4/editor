@@ -8,6 +8,8 @@ export * from './player';
 export * from './scene';
 export * from './recorder';
 export { biquad, responseDb, type FilterKind } from './dsp/filters.ts';
+export { downmix, MASTER, MixEngine, type Mix, type StripLevel, type StripMix, type StripParam } from './dsp/mix.ts';
+export { findBeats, speechSpans, type Span } from './dsp/listen.ts';
 export { LoudnessMeter } from './loudness';
 export type { Levels } from './meters';
 export * from './text';
