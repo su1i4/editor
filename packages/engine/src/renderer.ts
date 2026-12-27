@@ -41,6 +41,8 @@ export class Renderer {
   pending = 0;
   lastGpuMs = 0;
   onError?: (message: string) => void;
+  /** Кадр испортился при передаче в видеокарту. Путь уже сменён, прошлые кадры выброшены: нарисуйте ещё раз. */
+  onBroken?: () => void;
 
   private readonly uniforms: Uniforms;
   private readonly pool: TexturePool;
@@ -98,6 +100,38 @@ export class Renderer {
   setView(view: ViewMode): void {
     this.outputPipeline = this.makeOutput(view);
     this.context.configure({ device: this.device, format: this.format, alphaMode: 'opaque', colorSpace: view.p3 ? 'display-p3' : 'srgb' });
+  }
+
+  private readonly checks = new Set<Promise<void>>();
+  private broken = false;
+  /**
+   * Отправка кадра с проверкой. Когда видео декодирует процессор, Chrome делает из кадра временную текстуру
+   * и изредка удаляет её раньше срока. Тогда дальше берём кадры копией: она наша, её никто не удалит.
+   */
+  private submit(encoder: GPUCommandEncoder): void {
+    const { device, path } = this;
+    device.pushErrorScope('validation');
+    device.queue.submit([encoder.finish()]);
+    const check = device.popErrorScope().then((e) => {
+      if (!e) return;
+      if (path !== 'external') return this.onError?.(e.message);
+      console.warn(`Кадр не дошёл до видеокарты, дальше через копию: ${e.message}`);
+      this.path = 'texture';
+      this.broken = true;
+      for (const id of [...this.past.keys()]) this.forget(id);
+      for (const m of this.maps.values()) m.texture.destroy();
+      this.maps.clear();
+      this.flow.forget();
+      this.onBroken?.();
+    }, () => {}).finally(() => this.checks.delete(check));
+    this.checks.add(check);
+  }
+  /** Дошло ли до видеокарты всё, что отправили. false: этот кадр надо нарисовать заново. */
+  async settled(): Promise<boolean> {
+    await Promise.all(this.checks);
+    const ok = !this.broken;
+    this.broken = false;
+    return ok;
   }
 
   private readonly warmed = new WeakSet<Layer>();
@@ -297,7 +331,7 @@ export class Renderer {
       const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] });
       this.drawQuad(pass, kind, image, { buffer }, isPlain(data, w, h));
       pass.end();
-      this.device.queue.submit([encoder.finish()]);
+      this.submit(encoder);
     } finally {
       frame.close();
     }
@@ -344,7 +378,7 @@ export class Renderer {
         const encoder = this.device.createCommandEncoder();
         this.compose(encoder, frames, scene, layers, samples, tick, mode, mixes);
         this.uniforms.flush();
-        this.device.queue.submit([encoder.finish()]);
+        this.submit(encoder);
         break;
       } catch (e) {
         this.flow.forget();

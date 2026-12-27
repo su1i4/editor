@@ -458,6 +458,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewRequest>) => {
       try {
         renderer = await Renderer.create(data.canvas, data.forceCopy);
         renderer.onError = (message) => post({ type: 'fatal', message });
+        renderer.onBroken = () => { if (!playing && scene) requestSeek({ reqId: null, tick: currentTick, refine: true }); };
         for (const [id, lut] of luts) renderer.setLut(id, lut);
         void book?.then((b) => { renderer?.setFonts(b); if (scene && !playing) setScene(scene); });
         renderer.setColors(specs);

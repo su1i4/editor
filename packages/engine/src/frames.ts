@@ -99,24 +99,10 @@ export class FramePipeline {
     const samples = new Map<string, VideoSample>();
     const mixes = new Map<string, Mix>();
     try {
-      for (const id of this.renderer.missingMaps(active, tick)) {
-        const s = await (await this.sourceOf(id)).frameAt(0);
-        if (s) this.renderer.setMap(id, s);
-        release(s);
-      }
+      await this.background(active, tick);
       await Promise.all(active.filter(hasSource).map(async (l) => {
         let frames = this.running.get(l.id);
         if (!frames) this.running.set(l.id, (frames = await this.start(l, i, false)));
-        // Прошлые кадры для эха обычно уже нарисованы. Нет их только в начале клипа или куска.
-        const past = this.renderer.missing(l, tick, plan.scene.fps);
-        if (past.length) {
-          const source = await this.sourceOf(sourceOfSpan(l), l.name);
-          for (const t of past) {
-            const s = await source.frameAt(ticksToSeconds(sourceTickAt(l, t)!));
-            if (s) this.renderer.keep(l, t, s);
-            release(s);
-          }
-        }
         const r = await frames.next();
         if (!r.done && r.value) samples.set(l.id, r.value);
         if (!l.smooth) return;
@@ -131,11 +117,35 @@ export class FramePipeline {
         else release(next);
       }));
       this.renderer.renderFrame(plan.scene, active, samples, tick, plan.fit, mixes);
+      if (!(await this.renderer.settled())) {
+        await this.background(active, tick);
+        this.renderer.renderFrame(plan.scene, active, samples, tick, plan.fit, mixes);
+      }
     } finally {
       for (const m of mixes.values()) release(m.sample);
       for (const s of samples.values()) release(s);
     }
     if (i % 30 === 0) await this.renderer.finish();
+  }
+
+  /** Карты шторок и прошлые кадры для эха. Обычно всё уже нарисовано, нет их только в начале клипа или куска. */
+  private async background(active: readonly Layer[], tick: Tick): Promise<void> {
+    const { scene } = this.plan;
+    for (const id of this.renderer.missingMaps(active, tick)) {
+      const s = await (await this.sourceOf(id)).frameAt(0);
+      if (s) this.renderer.setMap(id, s);
+      release(s);
+    }
+    await Promise.all(active.filter(hasSource).map(async (l) => {
+      const past = this.renderer.missing(l, tick, scene.fps);
+      if (!past.length) return;
+      const source = await this.sourceOf(sourceOfSpan(l), l.name);
+      for (const t of past) {
+        const s = await source.frameAt(ticksToSeconds(sourceTickAt(l, t)!));
+        if (s) this.renderer.keep(l, t, s);
+        release(s);
+      }
+    }));
   }
 
   /** second: поток вторых кадров для смешивания. */

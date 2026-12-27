@@ -46,8 +46,8 @@ export function picture(width: number, height: number, f: (x: number, y: number)
   return { width, height, data: b.toString('base64') };
 }
 export const look = (l: LookIn = {}) => ({ kind: 'media', opacity: { value: 1 }, blend: 'normal', effects: [], masks: [], ...l, motion: { ...defaultMotion(), ...l.motion } });
-export async function draw(layers: LayerIn[], tick = 80_000, size = [W, H]): Promise<Buffer> {
-  return Buffer.from(await call<string>('draw', { width: size[0], height: size[1], tick, layers: layers.map((l) => ({ ...l, look: look(l.look) })) }), 'base64');
+export async function draw(layers: LayerIn[], tick = 80_000, size = [W, H], more: { lose?: number } = {}): Promise<Buffer> {
+  return Buffer.from(await call<string>('draw', { width: size[0], height: size[1], tick, ...more, layers: layers.map((l) => ({ ...l, look: look(l.look) })) }), 'base64');
 }
 export const at = (b: Buffer, x: number, y: number, w = W) => [...b.subarray((y * w + x) * 4, (y * w + x) * 4 + 3)];
 export const mean = (a: Buffer, b: Buffer) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i]! - b[i]!); return (s / a.length) * (4 / 3); };

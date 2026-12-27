@@ -74,7 +74,9 @@ async function play(seconds: number) {
     }
     last = s;
   };
+  performance.mark('play');
   await player.play(0);
+  performance.mark('shown');
   const t0 = performance.now();
   while (performance.now() - t0 < seconds * 1000 && player.playing) await wait(100);
   await player.pause();
@@ -141,6 +143,16 @@ const bench = {
     return play(Math.min(o.seconds, BLOCK - 0.2));
   },
   /** Сколько миллисекунд стоит каждый эффект на кадре 1080p (FX-04). */
+  /** Самая первая игра после запуска Chrome. idle: сколько человек смотрел на открытый проект до нажатия. */
+  async first(o: { idle: number; seconds: number }) {
+    await open();
+    use(makeProject('basic'));
+    player.setUseProxy(false);
+    await player.seek(0, false);
+    await wait(o.idle);
+    const first = await play(o.seconds);
+    return { first, second: await play(o.seconds) };
+  },
   async loads() { await open(); return measureEffects(false, AbortSignal.timeout(60_000)); },
   async response(o: { starts: number; seeks: number }) {
     await open();
@@ -158,13 +170,13 @@ const bench = {
     check();
     return { start: { median: pick(xs, 0.5), p95: pick(xs, 0.95) }, proxy, original };
   },
-  async export(o: { seconds: number }) {
+  async export(o: { seconds: number; forceCopy?: boolean }) {
     const specs = await open();
     const scene = use(makeProject('main', Math.ceil(o.seconds / BLOCK)));
     // Отрезок с переходом внутри.
     const from = o.seconds >= BLOCK ? 0 : Math.round(10 - o.seconds / 2) * S;
     const t0 = performance.now();
-    const r = await startExport({ scene, sources: specs, from, to: from + o.seconds * S, settings: resolveExport(defaultExport({ format: 'h264' }), scene), forceCopy: false, allowProxy: false, fonts: { 'g:golostext/0': await (await fetch('/font.ttf')).arrayBuffer() }, fileName: `bench-${Date.now()}.mp4` }).done;
+    const r = await startExport({ scene, sources: specs, from, to: from + o.seconds * S, settings: resolveExport(defaultExport({ format: 'h264' }), scene), forceCopy: !!o.forceCopy, allowProxy: false, fonts: { 'g:golostext/0': await (await fetch('/font.ttf')).arrayBuffer() }, fileName: `bench-${Date.now()}.mp4` }).done;
     const seconds = (performance.now() - t0) / 1000;
     // Готовый файл уходит в отчёт: по нему видно, что картинка настоящая, а не чёрная.
     await fetch('/save/export.mp4', { method: 'POST', body: r.file });

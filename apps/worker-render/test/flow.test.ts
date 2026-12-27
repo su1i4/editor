@@ -1,4 +1,4 @@
-import { draw, H, mean, picture, W, type Picture } from './bench.js';
+import { call, draw, effect, H, mean, picture, W, type Picture } from './bench.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -61,4 +61,17 @@ test('стабилизация на картинке: сдвиг, приближ
   const leaning = picture(W, H, (x, y) => (Math.abs(x - 240 - speed * H * (y / H - 0.5)) < 4 ? [255, 255, 255] : [0, 0, 0]));
   const straight = await draw([{ look: {}, picture: leaning, steady: steady([0, 0, 0, 0, speed, 0], 1) }]);
   for (const y of [15, 135, 255]) { let [n, s] = [0, 0]; for (let x = 0; x < W; x++) if (straight[(y * W + x) * 4]! > 128) { n++; s += x; } assert.ok(Math.abs(s / n - 240) < 1, `строка ${y}: ${s / n}`); }
+});
+
+test('Chrome удалил кадр по дороге в видеокарту: картинка та же, ошибки нет', { timeout: 60_000 }, async () => {
+  const [a, b] = [shot(wall), shot((x, y) => wall(x + 14, y))];
+  const past = Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [80_000 - n * 8000, shot((x, y) => wall(x - 9 * n, y))]));
+  const layers = () => [{ look: { effects: [effect('echo')] }, picture: a, past }, { look: { motion: {}, opacity: { value: 0.5 } }, picture: a, next: { picture: b, weight: 0.5, flow: true } }];
+  const good = await draw(layers());
+  // Портим по очереди: один прошлый кадр, все прошлые и сами картинки.
+  for (const lose of [1, 7, 20]) {
+    await call('open', { width: W, height: H, alpha: false, copy: false });
+    const got = await draw(layers(), 80_000, [W, H], { lose });
+    assert.ok(mean(got, good) < 0.5, `испорчено ${lose}: ${mean(got, good)}`);
+  }
 });

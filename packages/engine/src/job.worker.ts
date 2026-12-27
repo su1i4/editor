@@ -128,20 +128,23 @@ async function still(req: Extract<JobRequest, { type: 'still' }>): Promise<JobRe
       opened.push(source);
       return source;
     };
-    for (const id of renderer.missingMaps(active, tick)) {
-      const s = await (await open(id))?.frameAt(0);
-      if (s) renderer.setMap(id, s);
-      release(s);
-    }
+    const background = async () => {
+      for (const id of renderer.missingMaps(active, tick)) {
+        const s = await (await open(id))?.frameAt(0);
+        if (s) renderer.setMap(id, s);
+        release(s);
+      }
+      for (const layer of active) for (const t of hasSource(layer) ? renderer.missing(layer, tick, scene.fps) : []) {
+        const past = await (await open(sourceOfSpan(layer)))?.frameAt(ticksToSeconds(sourceTickAt(layer, t)!));
+        if (past) renderer.keep(layer, t, past);
+        release(past);
+      }
+    };
+    await background();
     for (const layer of active) {
       if (!hasSource(layer)) continue;
       const source = await open(sourceOfSpan(layer));
       if (!source) continue;
-      for (const t of renderer.missing(layer, tick, scene.fps)) {
-        const past = await source.frameAt(ticksToSeconds(sourceTickAt(layer, t)!));
-        if (past) renderer.keep(layer, t, past);
-        release(past);
-      }
       const frame = await source.frameAt(ticksToSeconds(sourceTickAt(layer, tick)!));
       if (frame) samples.set(layer.id, frame);
       const how = frame && smoothAt(layer, tick, frameDuration(scene.fps), source.step);
@@ -149,6 +152,10 @@ async function still(req: Extract<JobRequest, { type: 'still' }>): Promise<JobRe
       if (next) mixes.set(layer.id, { sample: next, flow: how.flow, weight: how.weight ?? source.phase(frame, ticksToSeconds(sourceTickAt(layer, tick)!)) });
     }
     renderer.renderFrame(scene, active, samples, tick, 'fit', mixes);
+    if (!(await renderer.settled())) {
+      await background();
+      renderer.renderFrame(scene, active, samples, tick, 'fit', mixes);
+    }
     for (const m of mixes.values()) release(m.sample);
     const frame = await renderer.capture(0, 0);
     if (failure) throw new Error(failure);

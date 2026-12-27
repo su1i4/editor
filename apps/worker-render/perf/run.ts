@@ -10,7 +10,7 @@ import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 
 /**
  * node run.mjs <папка с роликами> <куда писать отчёт>
- * RUNS=3, MODE=quick|long, MINUTES=5. ALLOW_CPU=1 разрешает программную картинку: так проверяют сам замер, а не скорость.
+ * RUNS=3, MODE=quick|long|first, MINUTES=5. ALLOW_CPU=1 разрешает программную картинку: так проверяют сам замер, а не скорость.
  */
 const [media = 'media', outDir = '.'] = process.argv.slice(2);
 const RUNS = Number(process.env.RUNS ?? 3);
@@ -119,12 +119,44 @@ await session(async (call, browser) => {
   say(`Видеокарта: ${JSON.stringify(a)}, ${JSON.stringify(gpu.devices)}, ${String(gpu.driver)}`);
   say(`Статус: ${JSON.stringify(gpu.status)}`);
   if (software && !CPU_OK) return;
-  if (MODE !== 'long') { report.decoders = await part('Декодер', () => call('decoders')); report.loads = await part('Цена эффектов', () => call('loads')); }
+  if (MODE === 'quick') { report.decoders = await part('Декодер', () => call('decoders')); report.loads = await part('Цена эффектов', () => call('loads')); }
 });
 
 if (software && !CPU_OK) {
   finish('Картинку считает процессор, а не видеокарта. Замер остановлен: эти цифры ничего не говорят о плеере.');
   process.exit(1);
+}
+
+/** Что в Chrome занимало больше 6 мс рядом с началом первой игры. */
+function busy(trace: Uint8Array): string[] {
+  const { traceEvents: all } = JSON.parse(Buffer.from(trace).toString()) as { traceEvents: { name: string; ph: string; ts: number; dur?: number; pid: number; tid: number; args?: { name?: string } & Record<string, unknown> }[] };
+  const names = new Map(all.filter((e) => e.ph === 'M' && (e.name === 'thread_name' || e.name === 'process_name')).map((e) => [`${e.name[0]}${e.pid}/${e.name === 'thread_name' ? e.tid : ''}`, e.args?.name ?? '']));
+  const from = all.find((e) => e.name === 'shown')?.ts ?? 0;
+  const lines = new Map<string, { at: number; dur: number; names: string[] }>();
+  for (const e of all.filter((e) => e.ph === 'X' && (e.dur ?? 0) > 6000 && e.ts + e.dur! > from - 150_000 && e.ts < from + 700_000).sort((a, b) => a.ts - b.ts || b.dur! - a.dur!)) {
+    // Вложенные события одной задачи складываем в строку.
+    const key = `${e.pid}/${e.tid}/${Math.round(e.ts / 1000)}/${Math.round(e.dur! / 1000)}`;
+    const l = lines.get(key) ?? { at: (e.ts - from) / 1000, dur: e.dur! / 1000, names: [`${names.get(`p${e.pid}/`)} / ${names.get(`t${e.pid}/${e.tid}`)}:`] };
+    l.names.push(e.name, ...(e.args && Object.keys(e.args).length && !/RunTask/.test(e.name) ? [JSON.stringify(e.args).slice(0, 100)] : []));
+    lines.set(key, l);
+  }
+  return [...lines.values()].slice(0, 60).map((l) => `${l.at.toFixed(0)} мс, ${l.dur.toFixed(0)} мс: ${l.names.filter((n) => !/^(Thread|Scheduler::RunTask|GpuChannel::Ex|CommandBuffer)/.test(n)).join(' ')}`.slice(0, 420));
+}
+
+if (MODE === 'first') {
+  for (let i = 0; i < RUNS * 2; i++) {
+    const idle = i % 2 ? 2500 : 0;
+    await part(`Первая игра, пауза ${idle}`, () => session(async (call, _browser, page) => {
+      const traced = i < 4;
+      if (traced) await page.tracing.start({ categories: ['toplevel', 'gpu', 'gpu.dawn', 'media', 'viz', 'devtools.timeline', 'blink.user_timing', 'v8', 'loading', 'cc'] });
+      const r = await call('first', { idle, seconds: 3 });
+      const show = (x: { dropped: object; places: object; lostPercent: number }) => JSON.stringify([x.dropped, x.places]);
+      say(`пауза ${idle}: первая ${show(r.first)}, вторая ${show(r.second)}`);
+      if (traced) for (const l of busy((await page.tracing.stop())!)) console.log(`   ${l}`);
+    }));
+  }
+  server.close();
+  process.exit(0);
 }
 
 if (MODE === 'long') {

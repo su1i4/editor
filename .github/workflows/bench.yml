@@ -1,11 +1,11 @@
 name: Замер движка
 # Только руками: минута macOS стоит дорого. Всё, что можно, делает Linux, на маке остаётся один замер.
-# Ветки bench/quick и bench/long служат кнопкой: отправка туда запускает замер. Обычные ветки его не трогают.
+# Ветки bench/quick, bench/long и bench/first служат кнопкой: отправка туда запускает замер. Обычные ветки его не трогают.
 on:
-  push: { branches: [bench/quick, bench/long] }
+  push: { branches: [bench/quick, bench/long, bench/first] }
   workflow_dispatch:
     inputs:
-      mode: { description: 'quick: все показатели. long: долгая игра, память и рассинхрон', type: choice, options: [quick, long], default: quick }
+      mode: { description: 'quick: все показатели. long: долгая игра, память и рассинхрон. first: самая первая игра после запуска', type: choice, options: [quick, long, first], default: quick }
       runs: { description: 'Сколько раз повторить (quick)', default: '3' }
       minutes: { description: 'Сколько минут играть (long)', default: '30' }
 permissions: { contents: read }
@@ -44,7 +44,7 @@ jobs:
       - run: system_profiler SPDisplaysDataType SPHardwareDataType | grep -v "Serial\|UUID\|UDID"; sw_vers; node --version
       - run: mkdir -p out && node app/run.mjs media out
         env:
-          MODE: ${{ inputs.mode || (github.ref_name == 'bench/long' && 'long' || 'quick') }}
+          MODE: ${{ inputs.mode || (startsWith(github.ref_name, 'bench/') && github.ref_name != 'bench/quick' && (github.ref_name == 'bench/long' && 'long' || 'first') || 'quick') }}
           RUNS: ${{ inputs.runs || '3' }}
           MINUTES: ${{ inputs.minutes || '30' }}
       # Отчёт целиком есть в логе. Отправка файла однажды зависла на 11 минут, поэтому ждём её недолго.

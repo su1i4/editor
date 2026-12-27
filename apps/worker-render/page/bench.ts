@@ -26,7 +26,7 @@ const bench = {
   lut(id: string, lut: Omit<Lut, 'data'> & { data: number[] }) {
     renderer.setLut(id, { ...lut, data: Float32Array.from(lut.data) });
   },
-  async draw(o: { width: number; height: number; tick: number; cross?: Omit<Crossing, 'id' | 'both'>; map?: Picture; layers: { art?: Art; duration?: number; look: Look; role?: 'in' | 'out'; picture?: Picture; next?: { picture: Picture; weight: number; flow?: boolean }; fix?: number[]; steady?: Layer['steady']; silhouette?: Picture; veiled?: boolean; past?: Record<number, Picture> }[] }) {
+  async draw(o: { /** Испортить столько первых кадров по дороге в видеокарту. */ lose?: number; width: number; height: number; tick: number; cross?: Omit<Crossing, 'id' | 'both'>; map?: Picture; layers: { art?: Art; duration?: number; look: Look; role?: 'in' | 'out'; picture?: Picture; next?: { picture: Picture; weight: number; flow?: boolean }; fix?: number[]; steady?: Layer['steady']; silhouette?: Picture; veiled?: boolean; past?: Record<number, Picture> }[] }) {
     const samples = new Map<string, VideoSample>();
     const make = (p: Picture) => {
       if (!pictures.has(p.data)) pictures.set(p.data, bytes(p.data));
@@ -37,14 +37,24 @@ const bench = {
       ...(o.cross && l.role ? { cross: { [l.role]: { ...o.cross, id: 'x', both: true, ...(o.map ? { map: 'map' } : {}) } } } : {}),
     }));
     renderer.setColors(Object.fromEntries(o.layers.map((l, i) => [`l${i}`, { color: l.fix }])));
-    if (o.map) { const s = make(o.map); renderer.setMap('map', s); s.close(); }
     const mixes = new Map(o.layers.flatMap((l, i) => (l.next ? [[`l${i}`, { sample: make(l.next.picture), weight: l.next.weight, flow: !!l.next.flow }] as const] : [])));
     o.layers.forEach((l, i) => {
       if (l.picture) samples.set(`l${i}`, make(l.picture));
       if (l.silhouette) samples.set(matteId(`l${i}`), make(l.silhouette));
-      for (const [t, p] of Object.entries(l.past ?? {})) { const s = make(p); renderer.keep(layers[i]!, Number(t), s); s.close(); }
     });
-    renderer.renderFrame({ width: o.width, height: o.height, fps: { num: 30, den: 1 } }, layers, samples, o.tick, 'fit', mixes);
+    const frame = () => {
+      if (o.map) { const s = make(o.map); renderer.setMap('map', s); s.close(); }
+      o.layers.forEach((l, i) => { for (const [t, p] of Object.entries(l.past ?? {})) { const s = make(p); renderer.keep(layers[i]!, Number(t), s); s.close(); } });
+      renderer.renderFrame({ width: o.width, height: o.height, fps: { num: 30, den: 1 } }, layers, samples, o.tick, 'fit', mixes);
+    };
+    const { device } = renderer as unknown as { device: GPUDevice };
+    const real = device.importExternalTexture.bind(device);
+    let lose = o.lose ?? 0;
+    device.importExternalTexture = (d) => { const t = real(d); if (lose-- > 0) (d.source as VideoFrame).close(); return t; };
+    frame();
+    if (!(await renderer.settled())) frame();
+    delete (device as { importExternalTexture?: unknown }).importExternalTexture;
+    if (o.lose && renderer.path !== 'texture') throw new Error('Поломка кадра не замечена');
     for (const m of mixes.values()) m.sample.close();
     for (const s of samples.values()) s.close();
     const px = await renderer.pixels();
