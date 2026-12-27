@@ -115,6 +115,10 @@ if (MODE === 'long') {
     long = { seconds, samples: [] };
     await call('longStart', { seconds });
     const t0 = Date.now();
+    // Свидетель со стороны: этот процесс с Chrome не связан. Опоздал он, значит заминка у всей машины.
+    const lags: { at: number; lateMs: number }[] = [];
+    let due = performance.now() + 20;
+    const witness = setInterval(() => { const late = performance.now() - due; if (late > 15) lags.push({ at: Math.round((Date.now() - t0) / 100) / 10, lateMs: Math.round(late) }); due = performance.now() + 20; }, 20);
     while (Date.now() - t0 < seconds * 1000) {
       await new Promise((r) => setTimeout(r, 10_000));
       const s = await call('longState');
@@ -122,6 +126,8 @@ if (MODE === 'long') {
       const d = s.stats.dropped;
       long.samples.push({ at: Math.round(s.at), expected: s.stats.expected, lost: d.decoder + d.gpu + d.thread, dropped: d, driftMs: s.stats.clockErrorMs, openFrames: s.stats.openFrames, memory: memory(browser) });
     }
+    clearInterval(witness);
+    report.lags = lags;
     report.clockEvents = await call('clockEvents');
     report.leakedFrames = await call('leaks');
   }));
@@ -159,6 +165,7 @@ function finish(stop = '') {
     `- WebGPU: ${JSON.stringify(b.adapter)}, драйвер ${b.gpu.driver}. ${software ? '**Программно (SwiftShader)**' : report.metal ? 'Через Metal' : 'Видеокарта, но не Metal'}`,
     `- Кадр в видеокарту: ${b.path === 'external' ? 'без копирования' : 'с копированием'}`,
     `- Декодирование видео по данным Chrome: ${b.gpu.status?.video_decode ?? 'не сообщает'}; профили: ${b.gpu.videoDecoding.join(', ') || 'нет'}`,
+    `- Задержка звука: ${n(b.audioLatencyMs)} мс`,
     `- Кодирование: ${b.gpu.status?.video_encode ?? 'не сообщает'}`,
     ...(stop ? ['', `**${stop}**`] : []), '',
   ];
@@ -206,6 +213,7 @@ function finish(stop = '') {
   }
   const ev = report.clockEvents as { at: number }[] | undefined;
   if (ev) lines.push('## Часы звука', '', `Событий: ${ev.length}`, '', ...ev.slice(0, 120).map((e) => `- \`${JSON.stringify(e)}\``), '');
+  if (report.lags) { const l = report.lags as { at: number; lateMs: number }[]; lines.push(`Заминки всей машины (посторонний процесс опоздал больше чем на 15 мс): ${l.length}`, '', `\`${JSON.stringify(l.slice(0, 150).map((x) => [x.at, x.lateMs]))}\``, ''); }
   if (report.export) lines.push('## Экспорт минуты', '', `\`${JSON.stringify(report.export)}\``, '');
   const text = lines.join('\n');
   writeFileSync(path.join(outDir, 'bench.md'), text);

@@ -11,6 +11,8 @@ import { pitched } from './stretch.mjs';
 const SAMPLE_RATE = 48_000;
 const LOOKAHEAD_SECONDS = 1.5;
 const FILL_MS = 200;
+/** Запас звуковой карты. Самый короткий ('interactive', около 8 мс) рвётся от любой заминки компьютера, а картинка эту задержку всё равно учитывает. */
+const BUFFER_SECONDS = 0.04;
 /** Столько сэмплов исходника читаем за раз и столько готового звука отдаём. */
 const BLOCK = SAMPLE_RATE;
 const PIECE = SAMPLE_RATE / 2;
@@ -108,7 +110,7 @@ export class AudioMixer {
 
   /** Вызывать из обработчика клика, иначе браузер не разрешит звук. */
   async unlock(): Promise<void> {
-    this.ctx ??= new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
+    this.ctx ??= new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: BUFFER_SECONDS });
     if (this.ctx.state !== 'running') await this.ctx.resume();
   }
 
