@@ -337,7 +337,8 @@ test('скорость на 3000 клипов', () => {
     times.push(performance.now() - t0);
   }
   times.sort((a, z) => a - z);
-  assert.ok(times[20] < 16, `ripple на 3000 клипов: ${times[20].toFixed(1)} мс`);
+  // 16 мс это цель для компьютера человека. Общая машина CI медленнее, там ловим только провал в разы.
+  assert.ok(times[20] < (process.env.CI ? 60 : 16), `ripple на 3000 клипов: ${times[20].toFixed(1)} мс`);
   console.log(`# ripple на 3000 клипов: медиана ${times[20].toFixed(1)} мс`);
 });
 

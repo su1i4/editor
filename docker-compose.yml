@@ -18,10 +18,12 @@ services:
     ports: ["127.0.0.1:6379:6379"]
     volumes: ["redis:/data"]
   files:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
-    command: ["server", "/data", "--console-address", ":9001"]
-    environment: { MINIO_ROOT_USER: editor, MINIO_ROOT_PASSWORD: editor-local-secret }
-    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    # MinIO убрали с Docker Hub и Quay осенью 2026 года, поэтому SeaweedFS: тот же S3.
+    image: chrislusf/seaweedfs:4.59
+    command: ["mini", "-dir=/data", "-s3.port=9000", "-master.telemetry=false"]
+    environment: { AWS_ACCESS_KEY_ID: editor, AWS_SECRET_ACCESS_KEY: editor-local-secret }
+    ports: ["127.0.0.1:9000:9000"]
+    healthcheck: { test: ["CMD-SHELL", "nc -z 127.0.0.1 9000"], interval: 2s, retries: 30 }
     volumes: ["files:/data"]
 volumes:
   db:

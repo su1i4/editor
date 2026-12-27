@@ -18,7 +18,6 @@
 
 - Сайт: http://localhost:3000
 - Письма: http://localhost:8025 (подтверждение почты, сброс пароля, приглашения)
-- Файлы: http://localhost:9001 (editor / editor-local-secret)
 
 Обновляетесь с этапа 4: `pnpm install` и `pnpm db:migrate` (новые таблицы для LUT и наборов эффектов).
 
@@ -47,7 +46,7 @@
 |---|---|
 | `packages/schema` | Формат проекта, проверки, миграции документа, договор api и web |
 | `packages/timeline` | Команды, которые меняют документ. Другого способа его менять нет |
-| `packages/storage` | S3: R2, MinIO |
+| `packages/storage` | S3: R2, SeaweedFS |
 | `packages/engine` | Секвенция в картинку и звук: декодирование, WebGPU, микшер, экспорт |
 | `apps/api` | NestJS, TypeORM, PostgreSQL |
 | `apps/worker-media` | Разбор файлов, прокси, миниатюры, волна, мезонин |

@@ -19,9 +19,9 @@ jobs:
         image: redis:7
         ports: ["6379:6379"]
       s3:
-        image: motoserver/moto:latest
-        env: { MOTO_PORT: "9000" }
-        ports: ["9000:9000"]
+        image: chrislusf/seaweedfs:4.59
+        env: { AWS_ACCESS_KEY_ID: editor, AWS_SECRET_ACCESS_KEY: editor-local-secret }
+        ports: ["9000:8333"]
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -33,7 +33,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-  # Репетиция сервера: те же команды, что в README и deploy/staging.sh, только вместо R2 стоит MinIO.
+  # Репетиция сервера: те же команды, что в README и deploy/staging.sh, только вместо R2 стоит SeaweedFS.
   staging:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -53,7 +53,8 @@ jobs:
           docker compose down -v
       - name: Staging целиком
         run: |
-          docker run -d --name files -p 9000:9000 -e MINIO_ROOT_USER=editor -e MINIO_ROOT_PASSWORD=editor-local-secret minio/minio:RELEASE.2025-09-07T16-13-09Z server /data
+          docker run -d --name files -p 9000:8333 -e AWS_ACCESS_KEY_ID=editor -e AWS_SECRET_ACCESS_KEY=editor-local-secret chrislusf/seaweedfs:4.59
+          for i in $(seq 60); do curl -s -o /dev/null localhost:9000 && break; sleep 1; done
           sed -e 's#^WEB_ORIGIN=.*#WEB_ORIGIN=http://localhost:3100#' -e "s#^DB_PASSWORD=.*#DB_PASSWORD=$(openssl rand -hex 24)#" -e "s#^JWT_SECRET=.*#JWT_SECRET=$(openssl rand -base64 48 | tr -d '\n')#" \
             -e 's#^S3_ENDPOINT=.*#S3_ENDPOINT=http://172.17.0.1:9000#' -e 's#^S3_ACCESS_KEY_ID=.*#S3_ACCESS_KEY_ID=editor#' -e 's#^S3_SECRET_ACCESS_KEY=.*#S3_SECRET_ACCESS_KEY=editor-local-secret#' \
             deploy/.env.staging.example > deploy/.env.staging
