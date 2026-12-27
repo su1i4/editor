@@ -11,7 +11,7 @@ if [ -n "$(compose ps -q db)" ]; then
   mkdir -p deploy/backups
   compose exec -T db pg_dump -U editor -Fc editor > "deploy/backups/$(date +%Y%m%d-%H%M%S).dump"
 fi
-compose up -d --wait --remove-orphans api web worker-media
+compose up -d --wait --remove-orphans api web worker-media worker-render
 # Создаёт бакет, если его нет, и разрешает сайту отправлять в него файлы.
 compose run --rm --no-deps api node dist/src/storage-setup.js
 compose ps

@@ -1,6 +1,7 @@
 name: CI
-# Только руками: минуты общие с замером движка на macOS.
+# Только руками или отправкой в ветку ci/run: минуты общие с замером движка на macOS.
 on:
+  push: { branches: [ci/run] }
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
@@ -32,13 +33,35 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-  images:
-    needs: check
+  # Репетиция сервера: те же команды, что в README и deploy/staging.sh, только вместо R2 стоит MinIO.
+  staging:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -f apps/api/Dockerfile .
-      - run: docker build -f apps/web/Dockerfile .
-      - run: docker build -f apps/worker-media/Dockerfile .
-      - run: docker build -f apps/worker-render/Dockerfile .
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - name: Запуск у себя, как в README
+        run: |
+          cp apps/api/.env.example apps/api/.env
+          docker compose up -d --wait
+          pnpm db:migrate
+          pnpm storage:setup
+          docker compose down -v
+      - name: Staging целиком
+        run: |
+          docker run -d --name files -p 9000:9000 -e MINIO_ROOT_USER=editor -e MINIO_ROOT_PASSWORD=editor-local-secret minio/minio:RELEASE.2025-09-07T16-13-09Z server /data
+          sed -e 's#^WEB_ORIGIN=.*#WEB_ORIGIN=http://localhost:3100#' -e "s#^DB_PASSWORD=.*#DB_PASSWORD=$(openssl rand -hex 24)#" -e "s#^JWT_SECRET=.*#JWT_SECRET=$(openssl rand -base64 48 | tr -d '\n')#" \
+            -e 's#^S3_ENDPOINT=.*#S3_ENDPOINT=http://172.17.0.1:9000#' -e 's#^S3_ACCESS_KEY_ID=.*#S3_ACCESS_KEY_ID=editor#' -e 's#^S3_SECRET_ACCESS_KEY=.*#S3_SECRET_ACCESS_KEY=editor-local-secret#' \
+            deploy/.env.staging.example > deploy/.env.staging
+          ./deploy/staging.sh
+      - run: pnpm turbo run build --filter=@editor/timeline...
+      - name: Путь человека, от регистрации до готового ролика
+        run: node deploy/smoke.mjs http://localhost:3100
+      - name: Обновление поверх живых данных
+        run: ./deploy/staging.sh && ls -la deploy/backups && node deploy/smoke.mjs http://localhost:3100
+      - if: failure()
+        run: docker compose -f deploy/docker-compose.staging.yml --env-file deploy/.env.staging ps -a; docker compose -f deploy/docker-compose.staging.yml --env-file deploy/.env.staging logs --tail 80

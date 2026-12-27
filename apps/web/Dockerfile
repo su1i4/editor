@@ -7,7 +7,7 @@ RUN pnpm install --frozen-lockfile --filter @editor/web...
 # Адрес api внутри сети Docker. Next запоминает его при сборке.
 ARG API_URL=http://api:4000
 ENV API_URL=$API_URL NEXT_TELEMETRY_DISABLED=1
-RUN pnpm --filter @editor/schema run build && pnpm --filter @editor/web run build
+RUN pnpm --filter "@editor/web^..." run --if-present build && pnpm --filter @editor/web run build
 
 FROM node:22-slim
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
