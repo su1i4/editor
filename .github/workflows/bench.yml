@@ -47,6 +47,9 @@ jobs:
           MODE: ${{ inputs.mode || (github.ref_name == 'bench/long' && 'long' || 'quick') }}
           RUNS: ${{ inputs.runs || '3' }}
           MINUTES: ${{ inputs.minutes || '8' }}
+      # Отчёт целиком есть в логе. Отправка файла однажды зависла на 11 минут, поэтому ждём её недолго.
       - if: always()
+        timeout-minutes: 1
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with: { name: report, path: out, retention-days: 30 }
