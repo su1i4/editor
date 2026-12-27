@@ -136,6 +136,8 @@ const bench = {
     await open();
     return { h264_4k: await decoder('cam1'), h264_1080: await decoder('hd'), h264_proxy: await decoder('cam1.proxy'), hevc10_4k: await decoder('hevc') };
   },
+  /** То же, что редактор делает при первом щелчке. */
+  async wake() { await open(); await player.mixer.wake(); await wait(1500); },
   async playback(o: { kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer'; proxy: boolean; seconds: number }) {
     await open();
     use(makeProject(o.kind));

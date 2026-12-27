@@ -12,6 +12,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { DocumentStore } from '@/entities/document';
 import { isSound, transitionPrefs } from './prefs';
 import { Rides } from './rides';
+import { wakeOnGesture } from './wake';
 
 export const TOOLS = ['select', 'forward', 'ripple', 'roll', 'rate', 'razor', 'slip', 'slide'] as const;
 export type Tool = (typeof TOOLS)[number];
@@ -230,7 +231,9 @@ export class EditorSession {
     p.setQuality(this.state.quality);
     if (which === 'program') this.compile(true);
     else this.compileSource();
+    const asleep = which === 'program' ? wakeOnGesture(p) : null;
     return () => {
+      asleep?.();
       p.dispose();
       if (this[which] === p) this[which] = null;
     };

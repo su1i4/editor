@@ -129,6 +129,13 @@ if (software && !CPU_OK) {
   process.exit(1);
 }
 
+/** macOS помнит собранные шейдеры между запусками. Стираем: у человека первый раз всегда холодный. */
+function dropShaders() {
+  if (platform() !== 'darwin') return;
+  const cache = execFileSync('getconf', ['DARWIN_USER_CACHE_DIR']).toString().trim();
+  for (const d of readdirSync(cache).filter((x) => /chrome|metal/i.test(x))) rmSync(path.join(cache, d), { recursive: true, force: true });
+}
+
 /** Что в Chrome занимало больше 6 мс рядом с началом первой игры. */
 function busy(trace: Uint8Array): string[] {
   const { traceEvents: all } = JSON.parse(Buffer.from(trace).toString()) as { traceEvents: { name: string; ph: string; ts: number; dur?: number; pid: number; tid: number; args?: { name?: string } & Record<string, unknown> }[] };
@@ -146,12 +153,10 @@ function busy(trace: Uint8Array): string[] {
 }
 
 if (MODE === 'first') {
-  // macOS помнит собранные шейдеры между запусками. Стираем: у человека первый раз всегда холодный.
-  const cache = platform() === 'darwin' ? execFileSync('getconf', ['DARWIN_USER_CACHE_DIR']).toString().trim() : '';
   for (let i = 0; i < RUNS * 3; i++) {
     const idle = 2500;
     const how = ['как есть', 'без звука', 'со значком заранее'][i % 3]!;
-    if (cache) for (const d of readdirSync(cache).filter((x) => /chrome|metal/i.test(x))) { if (i < 2) say(`кеш: ${d}`); rmSync(path.join(cache, d), { recursive: true, force: true }); }
+    dropShaders();
     await part(`Первая игра, пауза ${idle}`, () => session(async (call, _browser, page) => {
       const traced = i < 6;
       if (traced) await page.tracing.start({ categories: ['toplevel', 'gpu', 'gpu.dawn', 'media', 'viz', 'devtools.timeline', 'blink.user_timing', 'v8', 'loading', 'cc'] });
@@ -197,7 +202,8 @@ if (MODE === 'long') {
   for (let i = 1; i <= RUNS; i++) {
     say(`Замер ${i} из ${RUNS}`);
     // Каждый раз новый Chrome: прошлый замер не греет кеш следующему.
-    runs.push(await session(async (call, browser) => ({
+    dropShaders();
+    runs.push(await session(async (call, browser) => (await call('wake'), {
       basic: await part('1080p, один слой', () => call('playback', { kind: 'basic', proxy: false, seconds: Math.min(8, PLAY) })),
       main: await part('3 слоя, прокси', () => call('playback', { kind: 'main', proxy: true, seconds: PLAY })),
       cold: await part('Новые эффекты и переходы', () => call('playback', { kind: 'cold', proxy: true, seconds: PLAY })),
