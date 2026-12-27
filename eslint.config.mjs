@@ -9,7 +9,7 @@ const forbid = (files, patterns, message) => ({
 const LAYERS = ['views', 'widgets', 'features', 'entities', 'shared'];
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/.next/**', '**/node_modules/**', '**/next-env.d.ts'] },
+  { ignores: ['**/dist/**', '**/.next/**', '**/node_modules/**', '**/next-env.d.ts', 'apps/web/public/**'] },
   ...tseslint.configs.recommended,
   { rules: { '@typescript-eslint/no-unused-vars': ['error', { varsIgnorePattern: '^_', argsIgnorePattern: '^_' }] } },
   { files: ['apps/*/test/**'], rules: { '@typescript-eslint/no-explicit-any': 'off' } },
