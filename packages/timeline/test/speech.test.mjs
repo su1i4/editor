@@ -45,6 +45,15 @@ test('кусок переезжает вперёд и назад, соседи �
   assert.throws(() => p.run(t.moveRange, { from: 0, to: 100 * F, at: 50 * F, trackIds: [] }), { reason: 'NOTHING' });
 });
 
+test('вид субтитров: null выключает подсветку, подложка без подложки остаётся', () => {
+  const p = setup();
+  p.run(t.addCaptionTrack, { language: 'ru', name: 'RU', style: { active: { color: '#ff0000', box: null, scale: 1 } }, cues: [] });
+  const track = () => Object.values(p.seq().tracks).find((x) => x.kind === 'caption');
+  assert.deepEqual([track().captions.active.color, track().captions.plate], ['#ff0000', null]);
+  p.run(t.setCaptionTrack, { trackId: track().id, style: { active: null, margin: 20 } });
+  assert.deepEqual(['active' in track().captions, track().captions.margin, track().captions.plate], [false, 20, null]);
+});
+
 test('время слов: правка, деление, склейка и вырезание помнят, что когда звучит', () => {
   const p = setup();
   const words = [[0, 10], [10, 20], [25, 35], [35, 50]].map((w) => w.map((x) => x * F));

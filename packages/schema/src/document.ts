@@ -248,6 +248,8 @@ export const mediaRefSchema = z.object({
   take: z.object({ group: id, n: z.int().positive(), at: tick, head: tick }).optional(),
   /** Служебный файл: вырезанный силуэт человека (MK-10). В медиатеке не показан. */
   matteOf: id.optional(),
+  /** Как зовут говорящих этого файла, по номеру из расшифровки. Имена вписывает человек. */
+  voices: z.array(z.string().max(200)).max(100).optional(),
   interpretation: z.object({ fps: rational.optional(), colorSpace: z.string().optional() }),
 });
 

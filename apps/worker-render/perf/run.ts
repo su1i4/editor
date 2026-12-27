@@ -216,6 +216,8 @@ if (MODE === 'long') {
       track: await part('Трекинг маски', () => call('track')),
       keyed: await part('Хромакей и маска с трекингом', () => call('playback', { kind: 'keyed', proxy: true, seconds: Math.min(12, PLAY) })),
       original: await part('3 слоя, оригинал 4K', () => call('playback', { kind: 'main', proxy: false, seconds: Math.min(12, PLAY) })),
+      // Последним из игры: правки идут по таймеру, пока открыта страница, но только во время игры.
+      edited: await part('Правки во время игры', () => call('playback', { kind: 'main', proxy: true, seconds: Math.min(60, PLAY * 3), quality: 0, editsMs: 1000 })),
       response: await part('Старт и перемотка', () => call('response', { starts: Number(process.env.STARTS ?? 10), seeks: Number(process.env.SEEKS ?? 30) })),
       export: await part('Экспорт', () => call('export', { seconds: Number(process.env.EXPORT ?? 10) })),
       memory: await memory(browser),
@@ -267,6 +269,7 @@ function finish(stop = '') {
       ['Замедление с дорисовкой 1080p, потеря, %', 'flow.lostPercent', 2, 'до 0,5', 0.5], ['видеокарта на кадр, мс, p95', 'flow.gpuMsP95', 1, 'до 33', 33],
       ['3 слоя и микшер с эффектами, потеря, %', 'mixer.lostPercent', 2, 'до 0,5', 0.5], ['уход картинки от звука, мс', 'mixer.driftMs', 1, 'до 20', 20],
       ['Хромакей и перо с трекингом, потеря, %', 'keyed.lostPercent', 2, 'до 0,5', 0.5], ['видеокарта на кадр, мс, p95', 'keyed.gpuMsP95', 1, 'до 33', 33], ['Трекинг маски, кадров в секунду', 'track.framesPerSecond', 0, '', null],
+      ['3 слоя и правка каждую секунду, потеря, %', 'edited.lostPercent', 2, 'до 0,5', 0.5], ['из них декодер', 'edited.dropped.decoder', 0, '', null], ['Качество «Авто» под конец', 'edited.quality', 2, '1', null],
       ['3 слоя из оригиналов 4K, потеря кадров, %', 'original.lostPercent', 2, 'для сведения', null],
       ['Старт, p95, мс', 'response.start.p95', 0, 'до 150', 150],
       ['Перемотка по прокси, p95, мс', 'response.proxy.p95', 0, 'до 100', 100],
@@ -283,7 +286,7 @@ function finish(stop = '') {
       const mid = ok[Math.floor(ok.length / 2)];
       lines.push(`| ${name} | ${xs.map((x) => n(x, digits)).join(' | ')} | ${n(mid, digits)} | ${goal} | ${max === null ? '' : mid !== undefined && ok.length === runs.length && mid <= max ? 'да' : '**нет**'} |`);
     }
-    lines.push('', 'Где терялись кадры (секунда ролика и причина):', '', ...runs.flatMap((r, i) => ['basic', 'main', 'cold', 'flow', 'mixer', 'keyed', 'original'].map((k) => `- замер ${i + 1}, ${k}: \`${JSON.stringify(at(r, `${k}.places`) ?? {})}\``)), '');
+    lines.push('', 'Где терялись кадры (секунда ролика и причина):', '', ...runs.flatMap((r, i) => ['basic', 'main', 'cold', 'flow', 'mixer', 'keyed', 'edited', 'original'].map((k) => `- замер ${i + 1}, ${k}: \`${JSON.stringify(at(r, `${k}.places`) ?? {})}\``)), '');
     const errors = runs.flatMap((r, i) => Object.entries(r).filter(([, v]) => (v as { error?: string } | null)?.error).map(([k, v]) => `- замер ${i + 1}, ${k}: ${(v as { error: string }).error}`));
     if (errors.length) lines.push('## Ошибки', '', ...errors, '');
   }

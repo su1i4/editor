@@ -85,7 +85,7 @@ async function play(seconds: number) {
   check();
   const s = player.lastStats!;
   const lost = s.dropped.decoder + s.dropped.gpu + s.dropped.thread;
-  return { expected: s.expected, dropped: s.dropped, lostPercent: (100 * lost) / Math.max(1, s.expected), gpuMsMedian: pick(gpu, 0.5), gpuMsP95: pick(gpu, 0.95), driftMs: s.clockErrorMs, peakFrames: s.peakFrames, places };
+  return { expected: s.expected, dropped: s.dropped, lostPercent: (100 * lost) / Math.max(1, s.expected), gpuMsMedian: pick(gpu, 0.5), gpuMsP95: pick(gpu, 0.95), driftMs: s.clockErrorMs, peakFrames: s.peakFrames, quality: s.quality, places };
 }
 
 /** Сколько кадров в секунду отдаёт сам декодер, без рисования, и согласен ли браузер отдать работу железу. */
@@ -127,9 +127,9 @@ let tracked: ProjectDoc | null = null;
 function edits(start: ProjectDoc, everyMs: number) {
   let doc = start;
   const undo: Change[][] = [];
-  const state = { made: 0, refused: 0, buildMs: [] as number[] };
+  const state = { made: 0, refused: 0, buildMs: [] as number[], stop: () => clearInterval(timer) };
   const sequenceId = doc.sequenceOrder[0]!;
-  setInterval(() => {
+  const timer = setInterval(() => {
     if (!player.playing) return;
     const s = doc.sequences[sequenceId]!;
     const at = Math.round(player.position() / 8000) * 8000;
@@ -195,11 +195,16 @@ const bench = {
   },
   /** То же, что редактор делает при первом щелчке. */
   async wake() { await open(); await player.mixer.wake(); await wait(1500); },
-  async playback(o: { kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer' | 'keyed'; proxy: boolean; seconds: number; quality?: number }) {
+  async playback(o: { kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer' | 'keyed'; proxy: boolean; seconds: number; quality?: number; editsMs?: number }) {
     await open();
     player.setQuality(o.quality ?? 1);
-    use(o.kind === 'keyed' ? (tracked ?? makeProject('keyed')) : makeProject(o.kind));
+    if (o.editsMs) use(makeProject('main', Math.ceil(o.seconds / BLOCK) + 1));
+    else use(o.kind === 'keyed' ? (tracked ?? makeProject('keyed')) : makeProject(o.kind));
     player.setUseProxy(o.proxy);
+    if (o.editsMs) {
+      const work = edits(makeProject('main', Math.ceil(o.seconds / BLOCK) + 1), o.editsMs);
+      try { return { ...(await play(o.seconds)), edits: work.made }; } finally { work.stop(); player.setQuality(1); }
+    }
     return play(Math.min(o.seconds, BLOCK - 0.2));
   },
   /** Сколько миллисекунд стоит каждый эффект на кадре 1080p (FX-04). */

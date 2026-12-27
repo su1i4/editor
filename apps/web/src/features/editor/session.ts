@@ -17,7 +17,7 @@ import { wakeOnGesture } from './wake';
 export const TOOLS = ['select', 'forward', 'ripple', 'roll', 'rate', 'razor', 'slip', 'slide'] as const;
 export type Tool = (typeof TOOLS)[number];
 /** Что показано в левой верхней панели рядом с Program. */
-export const SIDES = ['source', 'props', 'titles', 'captions', 'effects', 'color', 'mixer', 'scopes', 'checks'] as const;
+export const SIDES = ['source', 'props', 'titles', 'text', 'captions', 'effects', 'color', 'mixer', 'scopes', 'checks'] as const;
 export type Vision = { kind: 'mask' | 'points' | 'faces' | 'person' | 'camera'; itemId: string; maskId?: string; done: number; total: number; stop: () => void; live?: { t: Tick; plane?: readonly number[]; spots?: number[] } };
 export type Side = (typeof SIDES)[number];
 export type Panel = 'library' | 'source' | 'program' | 'timeline';

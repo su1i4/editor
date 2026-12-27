@@ -6,6 +6,8 @@ import { useLocale, useNow, useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMe, useSessions } from '@/entities/session';
+import { revokeConsent, speechKeys, useConsents } from '@/entities/speech';
+import { useWorkspaces } from '@/entities/workspace';
 import { api } from '@/shared/api/client';
 import { useErrorText } from '@/shared/api/use-error-text';
 import { saveLocale } from '@/shared/i18n/set-locale';
@@ -24,6 +26,7 @@ export function SettingsView() {
       <Profile me={me.data} />
       <Password />
       <Devices />
+      <Consents />
     </div>
   );
 }
@@ -122,5 +125,42 @@ function Devices() {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** AS-05. Свои разрешения ИИ по пространствам, забираются одним нажатием. */
+function Consents() {
+  const t = useTranslations('settings');
+  const workspaces = useWorkspaces();
+  return (
+    <section className="grid gap-4">
+      <h2 className="text-lg font-semibold">{t('consents')}</h2>
+      <p className="text-sm text-muted">{t('consentsHint')}</p>
+      {workspaces.data?.map((w) => <WorkspaceConsents key={w.id} id={w.id} name={w.name} />)}
+    </section>
+  );
+}
+function WorkspaceConsents({ id, name }: { id: string; name: string }) {
+  const t = useTranslations('settings');
+  const errorText = useErrorText();
+  const locale = useLocale();
+  const now = useNow();
+  const client = useQueryClient();
+  const consents = useConsents(id);
+  const revoke = useMutation({ mutationFn: (consent: string) => revokeConsent(id, consent), onSettled: () => client.invalidateQueries({ queryKey: speechKeys.consents(id) }) });
+  return (
+    <div>
+      <h3 className="font-medium">{name}</h3>
+      <FormError>{revoke.error && errorText(revoke.error)}</FormError>
+      {consents.data?.length === 0 && <p className="text-sm text-muted">{t('noConsents')}</p>}
+      <ul className="grid divide-y divide-line">
+        {consents.data?.map((c) => (
+          <li key={c.id} className="flex items-center justify-between gap-3 py-3">
+            <div><p>{t(`consentScope.${c.scope}`)}</p><p className="text-sm text-muted">{t('consentGiven', { when: formatAgo(new Date(c.createdAt), now, locale) })}</p></div>
+            <Button disabled={revoke.isPending} onClick={() => revoke.mutate(c.id)}>{t('consentRevoke')}</Button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

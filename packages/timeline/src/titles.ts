@@ -1,5 +1,5 @@
 import {
-  captionStyleSchema, defaultCaptionStyle, graphicSchema, runsOf, shapeSchema, textRunSchema, textSchema, tokensOf, type Item, type TextBlock, type TextStyle, type Tick, type Track,
+  captionStyleSchema, defaultCaptionStyle, graphicSchema, type CaptionStyle, runsOf, shapeSchema, textRunSchema, textSchema, tokensOf, type Item, type TextBlock, type TextStyle, type Tick, type Track,
 } from '@editor/schema';
 import { rewrite, wordTimes } from './caption-words.js';
 import { z } from 'zod';
@@ -157,11 +157,18 @@ export const editGraphic = defineCommand({
 
 // ---------- субтитры (TX-21) ----------
 
+const own = captionStyleSchema.shape;
+/** null убирает: выключить подсветку, вернуть обычные правила. undefined до диска не доживает. */
+const lookPatch = captionStyleSchema.partial().extend({ active: own.active.unwrap().nullable().optional(), keywords: own.keywords.unwrap().nullable().optional(), speakers: own.speakers.unwrap().nullable().optional(), rules: own.rules.unwrap().nullable().optional() });
+const EXTRA = new Set(['active', 'keywords', 'speakers', 'rules']);
+const withLook = (was: CaptionStyle | undefined, patch: z.output<typeof lookPatch> | undefined): CaptionStyle =>
+  Object.fromEntries(Object.entries({ ...(was ?? defaultCaptionStyle()), ...patch }).filter(([k, v]) => v !== undefined && !(v === null && EXTRA.has(k)))) as CaptionStyle;
+
 export const addCaptionTrack = defineCommand({
   id: 'timeline.addCaptionTrack',
   args: z.object({
     ...seq, language: z.string().min(1).max(20), name: z.string().trim().min(1).max(200),
-    style: captionStyleSchema.partial().optional(),
+    style: lookPatch.optional(),
     cues: z.array(z.object({ start: tick.min(0), end: tick, text: z.string().min(1).max(5000), speaker: z.string().max(200).optional(), words: z.array(z.tuple([tick, tick])).max(2000).optional(), keys: z.array(z.int().min(0)).max(200).optional() })).max(20_000).default([]),
   }),
   run(doc, a, ctx) {
@@ -169,7 +176,7 @@ export const addCaptionTrack = defineCommand({
     const old = e.tracks('caption');
     if (old.length >= 20) refuse('BLOCKED');
     const track: Track = {
-      id: e.newId(), kind: 'caption', name: a.name, language: a.language, captions: { ...(old[0]?.captions ?? defaultCaptionStyle()), ...(a.style as object) },
+      id: e.newId(), kind: 'caption', name: a.name, language: a.language, captions: withLook(old[0]?.captions, a.style),
       locked: false, syncLock: true, muted: false, solo: false, hidden: false,
     };
     const made = new SequenceEdit(e.finish({ trackOrder: [...e.seq.trackOrder, track.id], tracks: { ...e.seq.tracks, [track.id]: track } }), a.sequenceId, { newId: () => e.newId() });
@@ -186,13 +193,13 @@ export const addCaptionTrack = defineCommand({
 });
 export const setCaptionTrack = defineCommand({
   id: 'timeline.setCaptionTrack',
-  args: z.object({ ...seq, trackId: id, language: z.string().min(1).max(20).optional(), style: captionStyleSchema.partial().optional(), all: z.boolean().default(false) }),
+  args: z.object({ ...seq, trackId: id, language: z.string().min(1).max(20).optional(), style: lookPatch.optional(), all: z.boolean().default(false) }),
   run(doc, a, ctx) {
     const e = new SequenceEdit(doc, a.sequenceId, ctx);
     const own = e.track(a.trackId);
     if (own.kind !== 'caption') refuse('NOT_FOUND');
     const tracks = { ...e.seq.tracks };
-    for (const t of a.all ? e.tracks('caption') : [own]) tracks[t.id] = { ...t, captions: { ...(t.captions ?? defaultCaptionStyle()), ...(a.style as object) }, ...(a.language && t.id === own.id ? { language: a.language } : {}) };
+    for (const t of a.all ? e.tracks('caption') : [own]) tracks[t.id] = { ...t, captions: withLook(t.captions, a.style), ...(a.language && t.id === own.id ? { language: a.language } : {}) };
     return e.finish({ tracks });
   },
 });

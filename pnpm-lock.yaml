@@ -123,6 +123,9 @@ importers:
       '@editor/schema':
         specifier: workspace:*
         version: link:../../packages/schema
+      '@editor/speech':
+        specifier: workspace:*
+        version: link:../../packages/speech
       '@editor/timeline':
         specifier: workspace:*
         version: link:../../packages/timeline

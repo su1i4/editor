@@ -61,6 +61,11 @@ test('у каждой команды, причины отказа и клави�
   for (const r of REASONS) assert.ok(editor.notice.reason[r], r);
   const { PROBLEM_KEYS } = await import('@editor/checks');
   for (const k of PROBLEM_KEYS) assert.ok(load('ru').export.checks[k], k);
+  const { SPEECH_ERRORS, CONSENT_SCOPES, SPEECH_PROVIDERS } = await import('@editor/schema');
+  const { speech, settings } = load('ru');
+  for (const k of SPEECH_ERRORS) assert.ok(speech.errors[k], k);
+  for (const k of CONSENT_SCOPES) assert.ok(speech.consent[k] && settings.consentScope[k], k);
+  for (const k of SPEECH_PROVIDERS) assert.ok(speech.providers[k], k);
   const source = readFileSync(new URL('../src/features/editor/hotkeys.ts', import.meta.url), 'utf8');
   const ids = [...source.matchAll(/\{ id: '(\w+)', group/g)].map((m) => m[1]);
   assert.ok(ids.length > 45);

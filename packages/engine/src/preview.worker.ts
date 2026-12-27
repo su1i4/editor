@@ -126,6 +126,8 @@ function dropCurrent(id: string) {
 let quality = 1;
 let autoQuality = 1;
 let calm = 0;
+let patience = 3;
+let raised = false;
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
 
 function draw(layers: readonly Layer[], tick: Tick = currentTick) {
@@ -143,11 +145,11 @@ const sameSpan = (a: Layer, b: Layer) =>
 
 // ---------- воспроизведение ----------
 
-type Feed = { layer: Layer; feed: FrameFeed | null; opening: Promise<void>; stopped: boolean };
+type Feed = { layer: Layer; feed: FrameFeed | null; opening: Promise<void>; stopped: boolean; /** Секунда исходника, которую просили последней. */ at: number };
 const feeds = new Map<string, Feed>();
 
 function openFeed(layer: Layer, at: Tick): Feed {
-  const f: Feed = { layer, feed: null, opening: Promise.resolve(), stopped: false };
+  const f: Feed = { layer, feed: null, opening: Promise.resolve(), stopped: false, at: ticksToSeconds(sourceTickAt(layer, Math.max(at, shownFrom(layer))) ?? 0) };
   const source = sourceOf(sourceOfSpan(layer));
   if (source) {
     f.opening = source.then(
@@ -170,6 +172,31 @@ async function closeFeed(id: string) {
   await f.opening;
   await f.feed?.stop();
 }
+/**
+ * Клип правят прямо во время игры: разрезали, сдвинули, отменили. Материал под плейхедом почти тот же, и декодер уже рядом:
+ * продолжаем его, а не открываем заново, иначе каждая правка стоила бы трёх кадров.
+ */
+function carriesOn(f: Feed, layer: Layer, tick: Tick): boolean {
+  const { layer: old } = f;
+  const wanted = sourceTickAt(layer, tick);
+  if (wanted === null || !f.feed || f.feed.error || sourceOfSpan(old) !== sourceOfSpan(layer) || old.reverse || layer.reverse) return false;
+  if (old.speed !== layer.speed || old.smooth !== layer.smooth || JSON.stringify(old.curve) !== JSON.stringify(layer.curve)) return false;
+  // Чуть назад: постоит прошлый кадр. Чуть вперёд: декодер догонит.
+  const ahead = ticksToSeconds(wanted) - f.at;
+  return ahead > -0.15 && ahead < 0.5;
+}
+/** Отдаёт клипу декодер соседа, который больше не нужен: так бывает после разреза под плейхедом. */
+function inherit(layer: Layer, keep: ReadonlySet<string>, tick: Tick): Feed | undefined {
+  for (const [id, f] of feeds) {
+    if (keep.has(id) || !carriesOn(f, layer, tick)) continue;
+    feeds.delete(id);
+    feeds.set(layer.id, f);
+    const shown = current.get(id);
+    if (shown && !current.has(layer.id)) { current.delete(id); current.set(layer.id, { ...shown, layer }); }
+    return f;
+  }
+  return undefined;
+}
 const stopFeeds = () => Promise.all([...feeds.keys()].map(closeFeed));
 
 let anchor = { tick: 0, at: 0 };
@@ -180,7 +207,7 @@ let lastFrame = -1;
 let firstFrameSent = false;
 let lastStatsAt = 0;
 let stats = emptyStats();
-let window = { frames: 0, drawn: 0, late: 0, cost: 0 };
+let window = { frames: 0, late: 0, costs: [] as number[] };
 
 function emptyStats() {
   return { expected: 0, shown: 0, decoder: 0, gpu: 0, thread: 0 };
@@ -244,8 +271,7 @@ function loop() {
   stats.thread += skipped;
   // Кадр считался дольше, чем живёт на экране: опоздали из-за видеокарты, а не из-за файла.
   const lifeMs = (1000 * scene.fps.den) / scene.fps.num / Math.max(1, rate);
-  window.drawn++;
-  window.cost += renderer.lastGpuMs / lifeMs;
+  window.costs.push(renderer.lastGpuMs / lifeMs);
   if (renderer.lastGpuMs > lifeMs) window.late += Math.max(1, skipped);
   lastFrame = frame;
   currentTick = frameToTick(frame, scene.fps);
@@ -254,13 +280,14 @@ function loop() {
   void loadMaps(active, currentTick);
   const soon = index.soon(currentTick, PRELOAD_SECONDS * TICKS_PER_SECOND * rate);
   const keep = new Set([...active, ...soon].map((l) => l.id));
+  for (const l of active) if (hasSource(l) && !feeds.has(l.id)) inherit(l, keep, currentTick);
   for (const id of [...feeds.keys()]) if (!keep.has(id)) void closeFeed(id);
   for (const id of [...current.keys()]) if (!active.some((l) => l.id === id)) dropCurrent(id);
 
   let starved = false;
   for (const layer of [...active, ...soon].filter(hasSource)) {
     let f = feeds.get(layer.id);
-    if (f && !sameSpan(f.layer, layer)) {
+    if (f && !sameSpan(f.layer, layer) && !carriesOn(f, layer, currentTick)) {
       void closeFeed(layer.id);
       f = undefined;
     }
@@ -277,7 +304,8 @@ function loop() {
       starved = true;
       continue;
     }
-    const got = f.feed.take(ticksToSeconds(sourceTickAt(layer, currentTick)!));
+    f.at = ticksToSeconds(sourceTickAt(layer, currentTick)!);
+    const got = f.feed.take(f.at);
     if (got.sample) setCurrent(layer, got.sample);
     if (layer.smooth) {
       const s = opened.get(`${sourceOfSpan(layer)}/${locate(sourceOfSpan(layer), false) === specs[sourceOfSpan(layer)]?.proxy ? 'proxy' : 'original'}`)?.ready;
@@ -302,20 +330,21 @@ function loop() {
   // Окно меряем временем ролика, а не нарисованными кадрами: на слабой машине тридцать кадров рисовались бы полминуты.
   if (window.frames >= scene.fps.num / scene.fps.den) {
     if (!quality) {
-      // Во сколько раз кадр в среднем дороже своего времени на экране.
-      const cost = window.cost / Math.max(1, window.drawn);
-      // Авто: видеокарта не успевает каждый десятый кадр, значит картинка для неё велика.
-      if (window.late >= 3) {
+      // Во сколько раз обычный кадр дороже своего времени на экране. Берём середину: редкий рывок, пока собирается шейдер, мельче картинкой не лечится.
+      const cost = window.costs.sort((a, b) => a - b)[window.costs.length >> 1] ?? 0;
+      if (window.late >= 3 && cost > 0.6) {
         // Вдвое мельче стоит вчетверо дешевле. Отстали в десять раз, значит ступеней сразу две.
-        const steps = Math.max(1, Math.ceil(Math.log2(Math.max(1, cost)) / 2));
-        autoQuality = Math.max(1 / 8, autoQuality / 2 ** steps);
+        autoQuality = Math.max(1 / 8, autoQuality / 2 ** Math.max(1, Math.ceil(Math.log2(Math.max(1, cost)) / 2)));
+        // Вернули качество, и снова тяжело: следующий раз ждём дольше, чтобы картинка не прыгала туда и обратно.
+        if (raised) patience = Math.min(30, patience * 2);
+        raised = false;
         calm = 0;
       }
-      // Десять спокойных окон подряд и большой запас: тяжёлое место прошло. Вдвое крупнее стоит вчетверо дороже.
-      else if (autoQuality < 1 && cost < 0.15 && ++calm >= 10) { autoQuality *= 2; calm = 0; }
-      else if (cost >= 0.15) calm = 0;
+      // Спокойно и с большим запасом: тяжёлое место прошло. Вдвое крупнее стоит вчетверо дороже.
+      else if (autoQuality < 1 && cost < 0.15) { if (++calm >= patience) { autoQuality *= 2; raised = true; calm = 0; } }
+      else calm = 0;
     }
-    window = { frames: 0, drawn: 0, late: 0, cost: 0 };
+    window = { frames: 0, late: 0, costs: [] as number[] };
   }
   sendStats();
 }
@@ -551,7 +580,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewRequest>) => {
       endTick = data.end;
       currentTick = data.tick;
       stats = emptyStats();
-      window = { frames: 0, drawn: 0, late: 0, cost: 0 };
+      window = { frames: 0, late: 0, costs: [] as number[] };
       clockErrorMs = 0;
       lastFrame = -1;
       lastStatsAt = 0;

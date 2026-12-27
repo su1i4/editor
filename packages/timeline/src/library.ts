@@ -154,6 +154,15 @@ export const removeBin = defineCommand({
   },
 });
 
+/** AI-01. Имена говорящих. Расшифровка хранит только номера: кто это, знает человек. */
+export const nameVoices = defineCommand({
+  id: 'library.nameVoices',
+  args: z.object({ id: z.string().min(1).max(64), names: z.array(z.string().trim().max(200)).max(100) }),
+  run(doc, a) {
+    const { voices: _old, ...ref } = Object.hasOwn(doc.mediaRefs, a.id) ? doc.mediaRefs[a.id]! : refuse('NOT_FOUND');
+    return { ...doc, mediaRefs: { ...doc.mediaRefs, [a.id]: { ...ref, ...(a.names.some(Boolean) ? { voices: a.names } : {}) } } };
+  },
+});
 /** CC-02. Метка цвета, которой нет в файле или которая врёт. null: верить файлу. */
 export const interpretMedia = defineCommand({
   id: 'library.interpretMedia',

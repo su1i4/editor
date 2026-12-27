@@ -101,7 +101,16 @@
     "thisDevice": "This device",
     "lastUsed": "Active {when}",
     "revoke": "Sign out",
-    "unknownDevice": "Unknown device"
+    "unknownDevice": "Unknown device",
+    "consents": "AI permissions",
+    "consentsHint": "AI buttons ask for permission the first time. You can take it back here: finished transcripts stay.",
+    "noConsents": "You have not allowed anything",
+    "consentGiven": "Allowed {when}",
+    "consentRevoke": "Take back",
+    "consentScope": {
+      "speech": "Speech to text on our server",
+      "speech_external": "Speech to text through ElevenLabs"
+    }
   },
   "workspace": {
     "title": "Members",
@@ -166,7 +175,9 @@
     "LUT_INVALID": "This .cube file can't be read",
     "TOO_MANY": "The limit is reached. Delete some and try again",
     "FONT_INVALID": "This is not a font or the file is damaged. TTF, OTF, WOFF and WOFF2 will do",
-    "FONT_UNAVAILABLE": "The font cannot be downloaded right now. Try again later"
+    "FONT_UNAVAILABLE": "The font cannot be downloaded right now. Try again later",
+    "AI_DISABLED": "The transcription service is not running right now. The rest of the editor does not depend on it.",
+    "CONSENT_REQUIRED": "Allow speech processing first"
   },
   "media": {
     "title": "Media",
@@ -618,7 +629,10 @@
       "duck": "Lower under speech",
       "setBeats": "Music beats",
       "layOnBeats": "Clips on beats",
-      "insertSequence": "Insert sequence"
+      "insertSequence": "Insert sequence",
+      "removeRanges": "Cutting ranges",
+      "moveRange": "Moving a piece",
+      "nameVoices": "Speaker names"
     },
     "close": "Close",
     "adjustment": "Adjustment layer",
@@ -970,7 +984,8 @@
       "captions": "Captions",
       "color": "Color",
       "mixer": "Mixer",
-      "checks": "Check"
+      "checks": "Check",
+      "text": "Text"
     },
     "scopes": {
       "waveform": "Waveform",
@@ -1986,7 +2001,45 @@
     },
     "margin": "Edge margin",
     "captionHint": "Edit caption text and look on the Captions tab",
-    "openCaptions": "Open captions"
+    "openCaptions": "Open captions",
+    "autoCaptions": "Auto captions",
+    "autoMissing": "Files not transcribed: {count}. Their words will not appear in captions.",
+    "autoSize": "Words at a time",
+    "autoPhrases": "Phrases",
+    "autoWords": "Up to {n}",
+    "autoKeywords": "Highlight key words",
+    "autoSpeakers": "Label speakers",
+    "autoReplace": "Replace the {name} track",
+    "autoCount": "Captions: {count}",
+    "autoMake": "Create",
+    "autoDone": "Auto captions: {count}",
+    "broken": "Hard to read: {count} of {total}",
+    "faults": {
+      "fast": "too fast to read",
+      "lines": "too many lines",
+      "long": "line too long",
+      "short": "flashes by",
+      "close": "blinks before the next one"
+    },
+    "markWord": "Highlight the word at the cursor",
+    "highlight": "Highlight",
+    "activeWord": "The word being spoken",
+    "activeColor": "Word color",
+    "activeBox": "Box under the word",
+    "boxColor": "Box color",
+    "activeScale": "Word size",
+    "activeHint": "Works for captions with known word times: automatic ones and their edits.",
+    "keywords": "Highlighted words",
+    "keywordColor": "Highlighted word color",
+    "rules": "Readability rules",
+    "rulesReset": "Reset",
+    "rule": {
+      "chars": "Characters per line",
+      "lines": "Lines",
+      "minSeconds": "Seconds on screen, at least",
+      "speed": "Characters per second, up to",
+      "gap": "Gap between captions, frames"
+    }
   },
   "mixer": {
     "layout": "Channels",
@@ -2058,5 +2111,85 @@
     "fix": "Fix",
     "fixLabel": "Check: {what}",
     "more": "Show {count} more"
+  },
+  "speech": {
+    "title": "Transcribe speech",
+    "about": "Files: {files}, minutes of audio: {minutes}. You can keep editing while it runs.",
+    "everyFile": "Every file with sound in the project: {count}",
+    "language": "Spoken language",
+    "languages": {
+      "auto": "Detect automatically",
+      "ru": "Russian",
+      "ky": "Kyrgyz, including mixed Russian",
+      "en": "English"
+    },
+    "provider": "Who transcribes",
+    "providers": {
+      "own": "Our server",
+      "scribe": "ElevenLabs Scribe"
+    },
+    "speakers": "Tell voices apart",
+    "consent": {
+      "speech": "Our server will process the sound of the selected files. It does not leave the server and is not used for training. You can take this back in settings.",
+      "speech_external": "The sound of the selected files will go to ElevenLabs (USA). It returns text, word times and voice numbers. Pictures and file names are not sent. You can take permission back in settings, but what was sent cannot be recalled."
+    },
+    "off": "The transcription service is not running right now. Editing, titles, manual captions and export do not depend on it.",
+    "start": "Transcribe",
+    "allow": "Allow and transcribe",
+    "close": "Close",
+    "cancel": "Cancel",
+    "progress": "Transcription progress",
+    "errors": {
+      "NO_SPEECH": "No speech found",
+      "NO_AUDIO": "The file has no sound",
+      "TOO_LONG": "The recording is too long, the limit is 10 hours",
+      "PROVIDER_OFF": "This provider is not connected",
+      "PROVIDER_DENIED": "The provider refused: check the key and billing",
+      "PROVIDER_FAILED": "The provider rejected the recording",
+      "SPEECH_FAILED": "Transcription failed, try again"
+    }
+  },
+  "transcript": {
+    "document": "Transcript of the edit",
+    "search": "Find a word",
+    "next": "Next",
+    "nothing": "Not found",
+    "pauses": "Pauses",
+    "fillers": "Filler words",
+    "menu": "Transcript",
+    "more": "Transcribe new files",
+    "again": "Transcribe again",
+    "loading": "Loading the transcript",
+    "empty": "Transcribe the speech and edit by text: delete a sentence and it is gone from the video.",
+    "noMedia": "There are no files with sound in the project yet",
+    "transcribe": "Transcribe speech",
+    "noWords": "Nobody speaks in this sequence yet",
+    "voice": "Voice {n}",
+    "voiceName": "Speaker name",
+    "drag": "Move the paragraph",
+    "picked": "Words: {count}, {seconds} s",
+    "remove": "Cut out",
+    "removed": "Removed: {text}",
+    "moved": "Moved: {text}…",
+    "close": "Close",
+    "pausesTitle": "Remove pauses",
+    "fillersTitle": "Remove filler words",
+    "longer": "Longer than, s",
+    "leave": "Leave, s",
+    "background": "Stays in place: {names}. No speech there.",
+    "fillersHint": "Habit words are sometimes meant, so they are not selected. Listen and tick the extra ones.",
+    "kinds": {
+      "sound": "Sounds: uh, mm",
+      "repeat": "Stumbles and repeats",
+      "word": "Habit words"
+    },
+    "everything": "All",
+    "seconds": "{n} s",
+    "andMore": "And {count} more",
+    "nothingFound": "Nothing found",
+    "total": "Selected: {count}, the edit gets {seconds} s shorter",
+    "cut": "Cut",
+    "pausesDone": "Pauses removed: {count}",
+    "fillersDone": "Filler words removed: {count}"
   }
 }

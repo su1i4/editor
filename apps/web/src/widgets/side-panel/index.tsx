@@ -1,6 +1,7 @@
 'use client';
 
 import { SCOPES } from '@editor/engine';
+import type { Project } from '@editor/schema';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef } from 'react';
 import { SIDES, useEditor, useEditorState } from '@/features/editor';
@@ -13,9 +14,11 @@ import { Loudness } from './loudness';
 import { Mixer } from '../mixer';
 import { Monitor } from '../monitor';
 import { Titles } from '../titles';
+import { TranscriptPanel } from '../transcript';
 
 /** Место рядом с Program: исходник, свойства, эффекты и приборы. Source не выгружаем, его плеер готовится долго. */
-export function SidePanel({ workspaceId, readOnly }: { workspaceId: string; readOnly: boolean }) {
+export function SidePanel({ project, readOnly }: { project: Project; readOnly: boolean }) {
+  const { workspaceId } = project;
   const t = useTranslations('look');
   const s = useEditor();
   const side = useEditorState((x) => x.side);
@@ -29,11 +32,12 @@ export function SidePanel({ workspaceId, readOnly }: { workspaceId: string; read
       <div className={`grid min-h-0 min-w-0 ${side === 'source' ? '' : 'hidden'}`}><Monitor which="source" /></div>
       {side === 'props' && <div className="min-h-0"><Inspector workspaceId={workspaceId} readOnly={readOnly} /></div>}
       {side === 'titles' && <div className="min-h-0"><Titles readOnly={readOnly} /></div>}
-      {side === 'captions' && <div className="min-h-0"><Captions workspaceId={workspaceId} readOnly={readOnly} /></div>}
+      {side === 'text' && <div className="min-h-0"><TranscriptPanel project={project} readOnly={readOnly} /></div>}
+      {side === 'captions' && <div className="min-h-0"><Captions project={project} readOnly={readOnly} /></div>}
       {side === 'effects' && <div className="min-h-0"><Effects workspaceId={workspaceId} readOnly={readOnly} /></div>}
       {side === 'color' && <div className="min-h-0"><ColorPanel readOnly={readOnly} /></div>}
       {side === 'mixer' && <div className="min-h-0"><Mixer readOnly={readOnly} /></div>}
-      {side === 'checks' && <div className="min-h-0"><Checks readOnly={readOnly} /></div>}
+      {side === 'checks' && <div className="min-h-0"><Checks project={project} readOnly={readOnly} /></div>}
       {side === 'scopes' && <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto]"><Scopes /><Loudness /></div>}
     </div>
   );

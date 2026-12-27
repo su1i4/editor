@@ -4,6 +4,7 @@ import { assetSchema, assetUrlsSchema, usageSchema, type Asset } from '@editor/s
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '@/shared/api/client';
+import { every } from '@/shared/api/events';
 
 export const assetKeys = {
   project: (projectId: string) => ['assets', projectId] as const,
@@ -17,7 +18,7 @@ export const useProjectAssets = (projectId: string) =>
   useQuery({
     queryKey: assetKeys.project(projectId),
     queryFn: ({ signal }) => api(`/projects/${projectId}/assets`, { schema: z.array(assetSchema), signal }),
-    refetchInterval: (q) => (q.state.data?.some(busy) ? 2000 : 20 * 60_000),
+    refetchInterval: (q) => (q.state.data?.some(busy) ? every(2000) : 20 * 60_000),
   });
 
 export const useAssetUrls = (workspaceId: string, assetId: string, enabled: boolean) =>

@@ -1,11 +1,14 @@
 'use client';
 
-import { formatSrt, formatTimecode, formatVtt, defaultCaptionStyle, parseCaptions, type CaptionStyle, type Cue, type Item, type Track } from '@editor/schema';
+import { captionFaults, captionRules, type CaptionRules } from '@editor/checks';
+import { formatSrt, formatTimecode, formatVtt, defaultCaptionStyle, parseCaptions, tokensOf, type CaptionStyle, type Cue, type Item, type Project, type Track } from '@editor/schema';
 import { addCaptionTrack, editCaption, mergeCaptions, removeItems, removeTrack, setCaptionTrack, splitCaption, endOf, trimItems, updateTrack } from '@editor/timeline';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor, useEditorState, useSequence, type EditorSession } from '@/features/editor';
 import { Button, FormError, Menu } from '@/shared/ui';
+import { AutoCaptions } from './auto';
+import { RuleFields } from './rule-fields';
 import { DecorFields, Num, PlateFields, Row, StyleFields } from '../inspector/style';
 
 const LANGUAGES = ['ru', 'ky', 'en', 'kk', 'uz', 'tr', 'zh', 'de'];
@@ -22,7 +25,9 @@ export function saveCaptions(s: EditorSession, track: Track, kind: 'srt' | 'vtt'
 }
 
 /** Субтитры (TX-21, TX-24): дорожки по языкам, список реплик, вид, файлы SRT и VTT. */
-export function Captions({ workspaceId, readOnly }: { workspaceId: string; readOnly: boolean }) {
+export function Captions({ project, readOnly }: { project: Project; readOnly: boolean }) {
+  const { workspaceId } = project;
+  const [auto, setAuto] = useState(false);
   const t = useTranslations('titles');
   const locale = useLocale();
   const s = useEditor();
@@ -58,7 +63,9 @@ export function Captions({ workspaceId, readOnly }: { workspaceId: string; readO
     return (
       <div className="grid h-full content-center justify-items-center gap-3 p-6 text-center">
         <p className="text-sm text-muted">{t('noCaptions')}</p>
+        {!readOnly && <Button variant="primary" onClick={() => setAuto(true)}>{t('autoCaptions')}</Button>}
         {!readOnly && <Button onClick={() => add('ru')}>{t('newCaptions')}</Button>}
+        <AutoCaptions project={project} open={auto} onClose={() => setAuto(false)} onMade={setChosen} />
         {file}
         <FormError>{error}</FormError>
       </div>
@@ -71,7 +78,7 @@ export function Captions({ workspaceId, readOnly }: { workspaceId: string; readO
         <button type="button" aria-pressed={look} onClick={() => setLook(!look)} className="h-8 rounded px-2.5 text-sm text-muted hover:bg-raised aria-pressed:bg-raised aria-pressed:text-text">{t('captionLook')}</button>
         <span className="flex-1" />
         <Menu label={t('captionMenu')} items={[
-          ...(readOnly ? [] : [{ label: t('importCaptions'), onSelect: () => input.current!.click() }]),
+          ...(readOnly ? [] : [{ label: t('autoCaptions'), onSelect: () => setAuto(true) }, { label: t('importCaptions'), onSelect: () => input.current!.click() }]),
           { label: t('saveSrt'), onSelect: () => saveCaptions(s, track, 'srt') }, { label: t('saveVtt'), onSelect: () => saveCaptions(s, track, 'vtt') },
           ...(readOnly ? [] : [
             ...LANGUAGES.filter((l) => !tracks.some((x) => x.language === l)).slice(0, 4).map((l) => ({ label: t('addLanguage', { name: nameOf(l) }), onSelect: () => add(l) })),
@@ -79,9 +86,10 @@ export function Captions({ workspaceId, readOnly }: { workspaceId: string; readO
           ]),
         ]} />
         <span hidden>{file}</span>
+        <AutoCaptions project={project} open={auto} onClose={() => setAuto(false)} onMade={setChosen} />
       </div>
       <FormError>{error}</FormError>
-      {look ? <Look track={track} workspaceId={workspaceId} readOnly={readOnly} nameOf={nameOf} many={tracks.length > 1} /> : <List key={track.id} track={track} readOnly={readOnly || track.locked} />}
+      {look ? <LookFields track={track} workspaceId={workspaceId} readOnly={readOnly} nameOf={nameOf} many={tracks.length > 1} /> : <List key={track.id} track={track} readOnly={readOnly || track.locked} />}
     </div>
   );
 }
@@ -92,6 +100,8 @@ function List({ track, readOnly }: { track: Track; readOnly: boolean }) {
   const { sequence } = useSequence();
   const selection = useEditorState((x) => x.selection);
   const items = useMemo(() => Object.values(sequence.items).filter((i) => i.trackId === track.id && i.caption).sort((a, b) => a.start - b.start), [sequence.items, track.id]);
+  const faults = useMemo(() => items.map((i, n) => captionFaults(i, items[n + 1], sequence)), [items, sequence]);
+  const broken = faults.filter((f) => f.length).length;
   const box = useRef<HTMLUListElement>(null);
   const [now, setNow] = useState<string | null>(null);
   const latest = useRef(items);
@@ -111,8 +121,9 @@ function List({ track, readOnly }: { track: Track; readOnly: boolean }) {
   const picked = items.filter((i) => selection.has(i.id));
   return (
     <>
+      {broken > 0 && <p className="border-b border-line px-3 py-1.5 text-xs text-accent" role="status">{t('broken', { count: broken, total: items.length })}</p>}
       <ul ref={box} className="min-h-0 flex-1 overflow-y-auto">
-        {items.map((i, n) => <Line key={i.id} item={i} next={items[n + 1]} current={i.id === now} chosen={selection.has(i.id)} readOnly={readOnly} />)}
+        {items.map((i, n) => <Line key={i.id} item={i} faults={faults[n]!} next={items[n + 1]} current={i.id === now} chosen={selection.has(i.id)} readOnly={readOnly} />)}
         {!items.length && <li className="p-6 text-center text-sm text-muted">{t('captionsEmpty')}</li>}
       </ul>
       {!readOnly && (
@@ -126,7 +137,7 @@ function List({ track, readOnly }: { track: Track; readOnly: boolean }) {
 }
 
 /** Одна реплика: время, текст, скорость чтения. Enter делит по курсору, Delete в конце склеивает со следующей. */
-function Line({ item, next, current, chosen, readOnly }: { item: Item; next: Item | undefined; current: boolean; chosen: boolean; readOnly: boolean }) {
+function Line({ item, faults, next, current, chosen, readOnly }: { item: Item; /** Какие правила читаемости нарушены (TX-22). */ faults: string[]; next: Item | undefined; current: boolean; chosen: boolean; readOnly: boolean }) {
   const t = useTranslations('titles');
   const s = useEditor();
   const el = useRef<HTMLTextAreaElement>(null);
@@ -134,6 +145,16 @@ function Line({ item, next, current, chosen, readOnly }: { item: Item; next: Ite
   useEffect(() => { if (el.current && document.activeElement !== el.current) el.current.value = content; }, [content]);
   useEffect(() => { if (chosen && !content && document.activeElement?.tagName !== 'TEXTAREA') el.current?.focus(); }, [chosen, content]);
   const save = () => { const v = el.current!.value; if (v !== s.sequence.items[item.id]?.caption?.content) s.run(editCaption, { itemId: item.id, content: v }); };
+  /** TX-23. Выделяет слово, на котором стоит курсор, или снимает выделение. Курсора нет: первое слово. */
+  const mark = () => {
+    save();
+    const c = s.sequence.items[item.id]?.caption;
+    if (!c) return;
+    const at = el.current!.selectionStart;
+    const n = Math.max(0, tokensOf(c.content).findIndex((x) => at <= x.to));
+    const keys = c.keys ?? [];
+    s.run(editCaption, { itemId: item.id, keys: keys.includes(n) ? keys.filter((k) => k !== n) : [...keys, n] });
+  };
   const rate = content.length / (item.duration / 240_000);
   const fps = s.sequence.fps;
   const edge = (e: 'start' | 'end') => (
@@ -143,8 +164,9 @@ function Line({ item, next, current, chosen, readOnly }: { item: Item; next: Ite
     <li data-id={item.id} className={`grid gap-1 border-b border-line px-3 py-2 ${chosen ? 'bg-raised/60' : ''} ${current ? 'shadow-[inset_3px_0_0] shadow-accent' : ''}`} onPointerDown={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) { e.preventDefault(); s.select([item.id], 'toggle'); } else if (!chosen) s.select([item.id]); }}>
       <div className="flex items-center gap-1 text-xs text-muted">
         {edge('start')}<span>–</span>{edge('end')}
-        <span className={`ml-1 ${rate > 20 ? 'text-accent' : ''}`} title={t('readingSpeed')}>{t('perSecond', { count: Math.round(rate) })}</span>
+        <span className={`ml-1 ${faults.includes('fast') ? 'text-accent' : ''}`} title={t('readingSpeed')}>{t('perSecond', { count: Math.round(rate) })}</span>
         <input key={speaker ?? ''} aria-label={t('speaker')} placeholder={t('speaker')} defaultValue={speaker ?? ''} disabled={readOnly} maxLength={200} onBlur={(e) => { const v = e.target.value.trim(); if (v !== (speaker ?? '')) s.run(editCaption, { itemId: item.id, speaker: v || null }); }} className="ml-auto w-24 rounded bg-transparent px-1 text-right hover:bg-raised focus:bg-bg" />
+        {!readOnly && <button type="button" aria-label={t('markWord')} title={t('markWord')} onMouseDown={(e) => e.preventDefault()} onClick={mark} className="grid size-6 place-items-center rounded hover:bg-raised hover:text-text">★</button>}
         <button type="button" aria-label={t('goTo')} title={t('goTo')} onClick={() => s.seek(item.start)} className="grid size-6 place-items-center rounded hover:bg-raised hover:text-text"><svg viewBox="0 0 10 10" className="size-2.5 fill-current" aria-hidden><path d="M2 1l6 4-6 4z" /></svg></button>
         {!readOnly && <button type="button" aria-label={t('removeCaption')} title={t('removeCaption')} onClick={() => void s.run(removeItems, { ids: [item.id], ripple: false })} className="grid size-6 place-items-center rounded hover:bg-raised hover:text-bad">×</button>}
       </div>
@@ -165,11 +187,19 @@ function Line({ item, next, current, chosen, readOnly }: { item: Item; next: Ite
           } else if (e.key === 'Escape') e.currentTarget.blur();
         }}
       />
+      {(faults.length > 0 || !!item.caption!.keys?.length) && (
+        <p className="flex flex-wrap gap-x-3 px-1 text-xs">
+          {faults.map((f) => <span key={f} className="text-accent" data-fault={f}>{t(`faults.${f}`)}</span>)}
+          {!!item.caption!.keys?.length && <span className="text-muted">★ {tokensOf(content).filter((_, k) => item.caption!.keys!.includes(k)).map((x) => x.text).join(', ')}</span>}
+        </p>
+      )}
     </li>
   );
 }
 
-function Look({ track, workspaceId, readOnly, nameOf, many }: { track: Track; workspaceId: string; readOnly: boolean; nameOf: (l: string) => string; many: boolean }) {
+/** null убирает настройку. */
+type Look = Partial<Omit<CaptionStyle, 'active' | 'keywords' | 'rules'>> & { [K in 'active' | 'keywords' | 'rules']?: CaptionStyle[K] | null };
+function LookFields({ track, workspaceId, readOnly, nameOf, many }: { track: Track; workspaceId: string; readOnly: boolean; nameOf: (l: string) => string; many: boolean }) {
   const t = useTranslations('titles');
   const s = useEditor();
   const [all, setAll] = useState(true);
@@ -177,7 +207,7 @@ function Look({ track, workspaceId, readOnly, nameOf, many }: { track: Track; wo
   void own;
   const live = s.shown.tracks[track.id] ?? track;
   const c: CaptionStyle = live.captions ?? defaultCaptionStyle();
-  const put = (style: Partial<CaptionStyle>, done: boolean) => { const args = { trackId: track.id, style, all: many && all }; if (done) s.settle(setCaptionTrack, args); else s.tweak(setCaptionTrack, args); };
+  const put = (style: Look, done: boolean) => { const args = { trackId: track.id, style, all: many && all }; if (done) s.settle(setCaptionTrack, args); else s.tweak(setCaptionTrack, args); };
   const base = { cancel: () => void s.settle(null), readOnly };
   return (
     <div className="grid min-h-0 flex-1 content-start gap-1.5 overflow-y-auto p-3">
@@ -193,6 +223,46 @@ function Look({ track, workspaceId, readOnly, nameOf, many }: { track: Track; wo
       <DecorFields {...base} decor={c.decor} set={(decor, done) => put({ decor }, done)} />
       <h3 className="pt-2 text-sm font-medium">{t('plate')}</h3>
       <PlateFields {...base} plate={c.plate} set={(plate, done) => put({ plate }, done)} />
+      <Highlight c={c} readOnly={readOnly} put={(style) => put(style, true)} speakers={[...new Set(Object.values(s.sequence.items).flatMap((i) => (i.trackId === track.id && i.caption?.speaker ? [i.caption.speaker] : [])))]} />
+      <Rules rules={c.rules ?? captionRules(s.sequence)} own={!!c.rules} readOnly={readOnly} put={(rules) => put({ rules: rules ?? null }, true)} />
     </div>
+  );
+}
+
+const COLOR = 'h-8 w-12 rounded border border-line bg-bg disabled:opacity-50';
+/** TX-23. Слово, которое звучит, выделенные слова, цвет каждого говорящего. */
+function Highlight({ c, readOnly, put, speakers }: { c: CaptionStyle; readOnly: boolean; put: (style: Look) => void; speakers: string[] }) {
+  const t = useTranslations('titles');
+  const { active, keywords } = c;
+  const tint = (label: string, value: string, set: (v: string) => void) => <Row label={label}><input key={value} type="color" aria-label={label} defaultValue={value} disabled={readOnly} onBlur={(e) => { if (e.target.value !== value) set(e.target.value); }} className={COLOR} /></Row>;
+  const check = (label: string, on: boolean, set: (v: boolean) => void) => <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={on} disabled={readOnly} onChange={(e) => set(e.target.checked)} className="size-4 accent-accent" />{label}</label>;
+  return (
+    <>
+      <h3 className="pt-2 text-sm font-medium">{t('highlight')}</h3>
+      {check(t('activeWord'), !!active, (on) => put({ active: on ? { color: '#ffd54a', box: null, scale: 1 } : null }))}
+      {active && (
+        <>
+          {tint(t('activeColor'), active.color, (color) => put({ active: { ...active, color } }))}
+          {check(t('activeBox'), active.box !== null, (on) => put({ active: { ...active, box: on ? '#d6336c' : null } }))}
+          {active.box !== null && tint(t('boxColor'), active.box, (box) => put({ active: { ...active, box } }))}
+          <Row label={t('activeScale')}><select aria-label={t('activeScale')} value={active.scale} disabled={readOnly} onChange={(e) => put({ active: { ...active, scale: Number(e.target.value) } })} className={SELECT}>{[...new Set([1, 1.1, 1.2, 1.35, active.scale])].sort().map((k) => <option key={k} value={k}>{Math.round(k * 100)}%</option>)}</select></Row>
+          <p className="text-xs text-muted">{t('activeHint')}</p>
+        </>
+      )}
+      {check(t('keywords'), !!keywords, (on) => put({ keywords: on ? { color: '#ffd54a', weight: 900 } : null }))}
+      {keywords && tint(t('keywordColor'), keywords.color, (color) => put({ keywords: { ...keywords, color } }))}
+      {speakers.map((name) => <div key={name}>{tint(name, c.speakers?.[name] ?? '#ffffff', (color) => put({ speakers: { ...c.speakers, [name]: color } }))}</div>)}
+    </>
+  );
+}
+
+/** TX-22. */
+function Rules({ rules, own, readOnly, put }: { rules: CaptionRules; own: boolean; readOnly: boolean; put: (rules: CaptionRules | undefined) => void }) {
+  const t = useTranslations('titles');
+  return (
+    <>
+      <h3 className="flex items-center gap-2 pt-2 text-sm font-medium">{t('rules')}{own && !readOnly && <button type="button" className="text-xs font-normal text-muted hover:text-text hover:underline" onClick={() => put(undefined)}>{t('rulesReset')}</button>}</h3>
+      <RuleFields rules={rules} readOnly={readOnly} put={put} />
+    </>
   );
 }

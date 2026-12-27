@@ -133,7 +133,7 @@ function Workspace({ project, readOnly }: { project: Project; readOnly: boolean 
       {/* На телефоне панели идут столбцом: монитор, таймлайн, файлы. */}
       <div className={`grid min-h-0 flex-1 gap-px ${full ? '' : 'max-lg:grid-rows-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,1.500fr)] lg:grid-cols-[minmax(15rem,1fr)_minmax(0,1.400fr)_minmax(0,1.400fr)]'}`} style={full ? undefined : { ['--split' as string]: split }} data-layout>
         <div className={`min-h-0 min-w-0 max-lg:order-3 ${show('library')}`}><MediaLibrary project={project} /></div>
-        <div className={`grid min-h-0 min-w-0 max-lg:hidden ${maximized === 'source' ? 'max-lg:grid' : ''} ${show('source')}`}><SidePanel workspaceId={project.workspaceId} readOnly={readOnly} /></div>
+        <div className={`grid min-h-0 min-w-0 max-lg:hidden ${maximized === 'source' ? 'max-lg:grid' : ''} ${show('source')}`}><SidePanel project={project} readOnly={readOnly} /></div>
         <div className={`grid min-h-0 min-w-0 max-lg:order-1 ${show('program')}`}><Monitor which="program" readOnly={readOnly} onSnapshot={() => void snapshot()} snapshotBusy={busy} /></div>
         <div className={`relative min-h-0 min-w-0 max-lg:order-2 lg:col-span-3 ${full && maximized === 'timeline' ? 'lg:col-span-1' : ''} ${show('timeline')}`}>
           {!full && (

@@ -4,6 +4,7 @@ import { exportSchema, exportUrlSchema, presetSchema, type CreateExport, type Ex
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '@/shared/api/client';
+import { every } from '@/shared/api/events';
 
 export const exportKeys = {
   list: (projectId: string) => ['exports', projectId] as const,
@@ -16,7 +17,7 @@ export const useExports = (projectId: string) =>
   useQuery({
     queryKey: exportKeys.list(projectId),
     queryFn: ({ signal }) => api(`/projects/${projectId}/exports`, { schema: z.array(exportSchema), signal }),
-    refetchInterval: (q) => (q.state.data?.some((e) => e.runner === 'server' && active(e)) ? 2000 : false),
+    refetchInterval: (q) => (q.state.data?.some((e) => e.runner === 'server' && active(e)) ? every(2000) : false),
   });
 
 export const createExport = (projectId: string, body: CreateExport) => api(`/projects/${projectId}/exports`, { method: 'POST', body, schema: exportSchema });

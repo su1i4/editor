@@ -2,11 +2,12 @@
 
 import { checkMontage, type CheckInput, type Problem } from '@editor/checks';
 import { compileSequence, measureBalance, measureScene } from '@editor/engine';
-import { formatTimecode } from '@editor/schema';
+import { formatTimecode, type Project } from '@editor/schema';
 import { COMMANDS, sequenceEnd } from '@editor/timeline';
 import { useTranslations } from 'next-intl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { op } from '@/entities/document';
+import { useSpeech, useTranscripts } from '@/entities/speech';
 import { useEditor, useEditorState, useSequence, type EditorSession } from '@/features/editor';
 import { Button } from '@/shared/ui';
 
@@ -23,7 +24,7 @@ async function measure(s: EditorSession, signal: AbortSignal, onProgress: (v: nu
 }
 
 /** Панель «Проверка» (раздел 37): замечания с переходом к месту и исправлением кнопкой. Работает без ИИ. */
-export function Checks({ readOnly }: { readOnly: boolean }) {
+export function Checks({ project, readOnly }: { project: Project; readOnly: boolean }) {
   const t = useTranslations('checks');
   const text = useTranslations('export');
   const s = useEditor();
@@ -37,10 +38,13 @@ export function Checks({ readOnly }: { readOnly: boolean }) {
   // Ролик поправили: прежние цифры показываем, но говорим, что они старые.
   const stale = !!measured && measured.sequence !== sequence;
   const same = measured?.sequence.id === sequence.id;
+  const { transcripts } = useTranscripts(useSpeech(project.id).data, doc.mediaRefs);
+  // Есть расшифровка: видно обрезанные слова и субтитры не к месту.
+  const words = useMemo(() => Object.fromEntries(Object.entries(transcripts).map(([id, t]) => [id, t.words])), [transcripts]);
   const problems = useMemo(() => checkMontage({
-    doc, sequenceId: sequence.id, missingLetters: (font, x) => s.book?.lacks(font, x) ?? [],
+    doc, sequenceId: sequence.id, missingLetters: (font, x) => s.book?.lacks(font, x) ?? [], words,
     ...(measured && same ? { measured: measured.value } : {}),
-  }), [doc, sequence.id, measured, same, s]);
+  }), [doc, sequence.id, measured, same, s, words]);
   const start = () => {
     const { signal } = (abort.current = new AbortController());
     const about = s.sequence;
