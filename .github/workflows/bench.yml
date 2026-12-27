@@ -1,6 +1,8 @@
 name: Замер движка
 # Только руками: минута macOS стоит дорого. Всё, что можно, делает Linux, на маке остаётся один замер.
+# Ветки bench/quick и bench/long служат кнопкой: отправка туда запускает замер. Обычные ветки его не трогают.
 on:
+  push: { branches: [bench/quick, bench/long] }
   workflow_dispatch:
     inputs:
       mode: { description: 'quick: все показатели. long: долгая игра, память и рассинхрон', type: choice, options: [quick, long], default: quick }
@@ -42,9 +44,9 @@ jobs:
       - run: system_profiler SPDisplaysDataType SPHardwareDataType | grep -v "Serial\|UUID\|UDID"; sw_vers; node --version
       - run: mkdir -p out && node app/run.mjs media out
         env:
-          MODE: ${{ inputs.mode }}
-          RUNS: ${{ inputs.runs }}
-          MINUTES: ${{ inputs.minutes }}
+          MODE: ${{ inputs.mode || (github.ref_name == 'bench/long' && 'long' || 'quick') }}
+          RUNS: ${{ inputs.runs || '3' }}
+          MINUTES: ${{ inputs.minutes || '5' }}
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "report-${{ inputs.mode }}", path: out, retention-days: 30 }
+        with: { name: report, path: out, retention-days: 30 }
