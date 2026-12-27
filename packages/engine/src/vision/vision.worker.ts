@@ -6,7 +6,8 @@ import { openSource, release, type FrameSource } from '../source';
 import { decodeFaces, FACE_SIZE, FaceLinker } from './faces';
 import { sharpen, unflicker } from './matte';
 import type { Shot, VisionError, VisionEvent, VisionRequest } from './protocol';
-import { PlaneTracker, pyramid, toGray, type Pyramid } from './track';
+import { UNIT } from './steady';
+import { CameraTracker, PlaneTracker, pyramid, toGray, type Pyramid } from './track';
 
 const post = (e: VisionEvent) => (self as unknown as Worker).postMessage(e);
 class Failure extends Error { constructor(readonly code: VisionError, message = code as string) { super(message); } }
@@ -137,6 +138,33 @@ async function points(r: Extract<VisionRequest, { type: 'points' }>): Promise<vo
     return true;
   });
   post({ type: 'pointed', points: out, lostAt });
+}
+
+/** CL-07: как камера двигалась на каждом кадре файла. */
+async function camera(r: Extract<VisionRequest, { type: 'camera' }>): Promise<void> {
+  const probe = await open(r.source);
+  const { step } = probe;
+  probe.dispose();
+  if (!step) throw new Failure('NO_DETAIL');
+  const first = Math.max(0, Math.floor(r.from / step));
+  const count = Math.max(2, Math.ceil(r.to / step) - first);
+  const tracker = new CameraTracker();
+  const data: number[] = [];
+  let [lost, aspect] = [0, 1];
+  await walk(r.source, Array.from({ length: count }, (_, i) => ({ t: i, seconds: (first + i + 0.5) * step })), (image, _i, [w, h]) => {
+    aspect = w / h;
+    const m = tracker.next(image);
+    if (!m) return true;
+    if (m.lost) lost++;
+    // Из точек в высоты кадра, и начало в середину.
+    const [c, s] = [m.plane[0]!, m.plane[3]!];
+    const x = (m.plane[0]! * (w / 2) + m.plane[1]! * (h / 2) + m.plane[2]! - w / 2) / h;
+    const y = (m.plane[3]! * (w / 2) + m.plane[4]! * (h / 2) + m.plane[5]! - h / 2) / h;
+    data.push(...[x, y, Math.atan2(s, c), Math.log(Math.hypot(c, s))].map((v) => Math.round(v * UNIT)));
+    return true;
+  });
+  if (lost > count * 0.5) throw new Failure('NO_DETAIL');
+  post({ type: 'camera', from: first * step, step, aspect, data, lost });
 }
 
 // ---------- модели ----------
@@ -273,6 +301,7 @@ self.onmessage = async ({ data }: MessageEvent<VisionRequest>) => {
   try {
     if (data.type === 'track') await track(data);
     else if (data.type === 'points') await points(data);
+    else if (data.type === 'camera') await camera(data);
     else if (data.type === 'faces') await faces(data);
     else await person(data);
   } catch (e) {

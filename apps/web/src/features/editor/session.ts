@@ -16,7 +16,7 @@ export const TOOLS = ['select', 'forward', 'ripple', 'roll', 'rate', 'razor', 's
 export type Tool = (typeof TOOLS)[number];
 /** Что показано в левой верхней панели рядом с Program. */
 export const SIDES = ['source', 'props', 'titles', 'captions', 'effects', 'color', 'scopes'] as const;
-export type Vision = { kind: 'mask' | 'points' | 'faces' | 'person'; itemId: string; maskId?: string; done: number; total: number; stop: () => void; live?: { t: Tick; plane?: readonly number[]; spots?: number[] } };
+export type Vision = { kind: 'mask' | 'points' | 'faces' | 'person' | 'camera'; itemId: string; maskId?: string; done: number; total: number; stop: () => void; live?: { t: Tick; plane?: readonly number[]; spots?: number[] } };
 export type Side = (typeof SIDES)[number];
 export type Panel = 'library' | 'source' | 'program' | 'timeline';
 export type Marks = { in: Tick | null; out: Tick | null };
@@ -396,6 +396,13 @@ export class EditorSession {
     const before = new Set(Object.keys(this.sequence.items));
     if (!this.run(addCaption, { trackId, at: this.frame, duration: 2 * 240_000, content: '' })) return;
     this.select(Object.keys(this.sequence.items).filter((i) => !before.has(i)));
+  }
+  /** Заливка, таймер и другая генерация без выбранного клипа: ставим её отдельным слоем. */
+  generate(type: string): void {
+    const before = this.state.selection;
+    this.addAdjustment();
+    const [made] = this.state.selection;
+    if (made && !before.has(made)) this.applyEffect(type, [made]);
   }
   addAdjustment(): void {
     const at = this.frame;

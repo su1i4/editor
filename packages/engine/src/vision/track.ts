@@ -287,6 +287,49 @@ function bend(m: Plane, x: number, y: number): [number, number, number, number] 
 }
 const NEAR = [1, 0, 0, 1] as const;
 
+/** Точки прошлого кадра ищем в новом, от грубой картинки к точной. */
+function hop(before: Pyramid, seen: readonly Spot[], guess: Plane, now: Pyramid, limit: number) {
+  const top = Math.min(now.length, before.length) - 1;
+  const pairs: Pair[] = [];
+  let trust = 0;
+  for (const p of seen) {
+    const to = through(guess, p.x, p.y);
+    let d = { x: to.x - p.x, y: to.y - p.y };
+    let last: ReturnType<typeof match> = null;
+    for (let l = top; l >= 0; l--) {
+      const k = 1 / 2 ** l;
+      // Середина точки уровня сдвинута на полточки.
+      const here = (v: number) => (v + 0.5) * k - 0.5;
+      const from = { x: here(p.x), y: here(p.y) };
+      const r = match(before[l]!, from, NEAR, now[l]!, { x: from.x + d.x * k, y: from.y + d.y * k }, l ? 8 : 14);
+      if (r) d = { x: (r.x - from.x) / k, y: (r.y - from.y) / k };
+      last = r;
+    }
+    if (!last || last.score < 0.6) continue;
+    pairs.push({ a: p, b: { x: p.x + d.x, y: p.y + d.y }, w: last.score ** 2 });
+    trust += last.score;
+  }
+  const r = robust(pairs, 'similarity', Math.max(limit, 2));
+  return r && { ...r, score: trust / Math.max(1, pairs.length), trust: (trust / Math.max(1, pairs.length)) * Math.min(1, r.good.length / Math.max(4, pairs.length * 0.4)) };
+}
+
+
+/** Движение всей картинки: у большинства точек оно общее, это и есть камера. */
+export class CameraTracker {
+  private before: Pyramid | null = null;
+  /** null: первый кадр. lost: склейка или ровный кадр, движения не видно. */
+  next(now: Pyramid): { plane: Plane; lost: boolean } | null {
+    const { before } = this;
+    this.before = now;
+    if (!before) return null;
+    const { width: w, height: h } = before[0]!;
+    const points = corners(before[0]!, () => true, [0, 0, w, h], 220);
+    const r = points.length < 8 ? null : hop(before, points, FLAT, now, 1.2);
+    if (!r || r.good.length < Math.max(6, points.length * 0.12) || r.trust < 0.45) return { plane: FLAT, lost: true };
+    return { plane: r.plane, lost: false };
+  }
+}
+
 export type Tracked = { plane: Plane; /** 0..1, насколько найденное похоже на то, что искали. */ trust: number };
 export type Region = { inside: (x: number, y: number) => boolean; box: readonly [number, number, number, number]; /** Точка, вокруг которой считается сдвиг. */ center: Spot };
 
@@ -320,16 +363,16 @@ export class PlaneTracker {
     const guess = this.speed;
     const seen = anchor.points.map((p) => through(toBefore, p.x, p.y)).filter((p) => p.x > 2 && p.y > 2 && p.x < now[0]!.width - 3 && p.y < now[0]!.height - 3);
     const enough = Math.max(4, Math.min(12, anchor.points.length * 0.25));
-    const hop = this.hop(seen, guess, now, limit) ?? (guess === FLAT ? null : this.hop(seen, FLAT, now, limit));
-    if (!hop || hop.good.length < enough) return null;
-    const rough = chain(hop.plane, this.plane);
+    const found = hop(this.before, seen, guess, now, limit) ?? (guess === FLAT ? null : hop(this.before, seen, FLAT, now, limit));
+    if (!found || found.good.length < enough) return null;
+    const rough = chain(found.plane, this.plane);
 
     // 2. От опорного кадра: окно изгибаем так, как объект повернулся.
     // На зернистой картинке даже верное место похоже не полностью: планку задаёт то, как похожи соседние кадры.
-    const usual = hop.score;
+    const usual = found.score;
     const refined = this.refine(rough, now[0]!, kind, limit, Math.min(0.7, usual - 0.15));
     let plane = rough;
-    let trust = hop.trust * 0.8;
+    let trust = found.trust * 0.8;
     if (refined && refined.good.length >= Math.max(4, anchor.points.length * 0.3) && refined.trust > Math.min(0.72, usual - 0.08)) {
       ({ plane, trust } = refined);
       this.weak = 0;
@@ -344,31 +387,6 @@ export class PlaneTracker {
     const zoom = Math.sqrt(Math.abs(a * d - b * c));
     if (this.weak >= 2 || zoom > 1.7 || zoom < 0.6) this.settle(now[0]!);
     return { plane: this.shown(plane), trust };
-  }
-
-  private hop(seen: Spot[], guess: Plane, now: Pyramid, limit: number) {
-    const top = Math.min(now.length, this.before.length) - 1;
-    const pairs: Pair[] = [];
-    let trust = 0;
-    for (const p of seen) {
-      const to = through(guess, p.x, p.y);
-      let d = { x: to.x - p.x, y: to.y - p.y };
-      let last: ReturnType<typeof match> = null;
-      for (let l = top; l >= 0; l--) {
-        const k = 1 / 2 ** l;
-        // Середина точки уровня сдвинута на полточки.
-        const here = (v: number) => (v + 0.5) * k - 0.5;
-        const from = { x: here(p.x), y: here(p.y) };
-        const r = match(this.before[l]!, from, NEAR, now[l]!, { x: from.x + d.x * k, y: from.y + d.y * k }, l ? 8 : 14);
-        if (r) d = { x: (r.x - from.x) / k, y: (r.y - from.y) / k };
-        last = r;
-      }
-      if (!last || last.score < 0.6) continue;
-      pairs.push({ a: p, b: { x: p.x + d.x, y: p.y + d.y }, w: last.score ** 2 });
-      trust += last.score;
-    }
-    const r = robust(pairs, 'similarity', Math.max(limit, 2));
-    return r && { ...r, score: trust / Math.max(1, pairs.length), trust: (trust / Math.max(1, pairs.length)) * Math.min(1, r.good.length / Math.max(4, pairs.length * 0.4)) };
   }
 
   private refine(rough: Plane, image: Gray, kind: 'similarity' | 'perspective', limit: number, least: number) {

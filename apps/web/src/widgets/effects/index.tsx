@@ -5,8 +5,10 @@ import { addEffect, pasteEffects, soundPreset } from '@editor/timeline';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
+import { useLoads } from './loads';
 import { lookKeys, removeEffectPreset, useEffectPresets } from '@/entities/look';
 import { DRAG_EFFECT, DRAG_TRANSITION, savePrefs, transitionPrefs, useEditor, useEditorState, useSequence } from '@/features/editor';
+import { loadOf } from '@editor/engine';
 import { useErrorText } from '@/shared/api/use-error-text';
 import { FormError } from '@/shared/ui';
 
@@ -35,6 +37,7 @@ export function Effects({ workspaceId, readOnly }: { workspaceId: string; readOn
   const [search, setSearch] = useState('');
   const [mine, setMine] = useState(read);
   const [error, setError] = useState<string | null>(null);
+  const loads = useLoads();
   const hover = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const ids = [...selection].filter((i) => sequence.tracks[sequence.items[i]?.trackId ?? '']?.kind === 'video');
@@ -60,8 +63,10 @@ export function Effects({ workspaceId, readOnly }: { workspaceId: string; readOn
   };
   const apply = (type: EffectType) => {
     clearTimeout(hover.current);
-    if (!can) return s.inform('chooseClip');
+    const alone = !can && !readOnly && EFFECTS[type].group === 'generate';
+    if (!can && !alone) return s.inform('chooseClip');
     keep({ ...mine, recent: [type, ...mine.recent.filter((x) => x !== type)].slice(0, 12) });
+    if (alone) return s.generate(type);
     s.applyEffect(type, ids);
   };
   const applyPreset = (p: EffectPreset) => {
@@ -118,6 +123,7 @@ export function Effects({ workspaceId, readOnly }: { workspaceId: string; readOn
         {!showPresets && tab !== 'transitions' && tab !== 'sound' && list.map((e) => (
           <li key={e} className="flex rounded bg-raised text-sm hover:bg-raised-hover" draggable={!readOnly} onDragStart={(x) => { leave(); x.dataTransfer.setData(DRAG_EFFECT, e); }} onPointerEnter={() => enter(() => s.tweak(addEffect, { ids, type: e }))} onPointerLeave={leave}>
             <button type="button" className={card} title={t(`effects.${e}`)} onDoubleClick={() => apply(e)} onKeyDown={(x) => { if (x.key === 'Enter') { x.preventDefault(); apply(e); } }}>{t(`effects.${e}`)}</button>
+            {loads?.[e] !== undefined && <span role="img" aria-label={t(`loads.${loadOf(loads[e]!)}`)} title={t('loadTitle', { level: t(`loads.${loadOf(loads[e]!)}`), ms: loads[e]!.toFixed(1) })} data-load={loadOf(loads[e]!)} className={`size-1.5 shrink-0 self-center rounded-full ${{ light: 'bg-[#7fb77e]', medium: 'bg-accent', heavy: 'bg-bad' }[loadOf(loads[e]!)]}`} />}
             <button type="button" aria-label={t('favorite', { name: t(`effects.${e}`) })} aria-pressed={mine.favorite.includes(e)} onClick={() => keep({ ...mine, favorite: mine.favorite.includes(e) ? mine.favorite.filter((x) => x !== e) : [...mine.favorite, e] })} className="px-1.5 text-muted hover:text-text aria-pressed:text-accent">
               <svg viewBox="0 0 16 16" className={`size-3.5 stroke-current ${mine.favorite.includes(e) ? 'fill-current' : 'fill-none'}`} aria-hidden><path d="M8 2l1.800 3.800 4.200.6-3 2.900.7 4.200L8 11.500 4.300 13.500l.7-4.200-3-2.900 4.200-.6z" /></svg>
             </button>

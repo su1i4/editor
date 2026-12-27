@@ -86,6 +86,10 @@ export const maskSchema = z.object({
 /** Точечный трекинг (MK-06): x и y каждой точки подряд, в долях клипа. */
 export const trackerSchema = z.object({ id, name: z.string().max(100), points: animatable(z.array(z.number()).min(2).max(8)) });
 
+const share = z.number().min(0).max(1);
+/** Как камера двигалась между соседними кадрами файла: сдвиг, поворот и масштаб подряд, в стотысячных. Меры в высотах кадра, от середины. */
+export const analysisSchema = z.object({ id, mediaRefId: id, from: z.number().min(0), step: z.number().positive(), aspect: z.number().positive(), data: z.array(z.int()).max(400_000) });
+
 /** Цветокоррекция целиком: эффекты группы «Цвет» и маски, которые принадлежат только им. */
 const gradeSchema = z.object({ effects: z.array(effectSchema).max(50), masks: z.array(maskSchema).max(32) });
 export const MAX_GRADES = 10;
@@ -118,6 +122,17 @@ export const itemSchema = z.object({
   masks: z.array(maskSchema),
   /** Найденные точки, к которым привязывают титры, картинки и эффекты. */
   trackers: z.array(trackerSchema).max(16).optional(),
+  /** Стабилизация (CL-07). analysis: разбор движения камеры в doc.analyses. */
+  stabilize: z.object({
+    analysis: id, mode: z.enum(['smooth', 'tripod']),
+    /** 0..1: насколько плавно. */
+    strength: share,
+    /** Сколько самое большее можно приблизить, чтобы спрятать края. 0.3: на треть. */
+    crop: share,
+    edges: z.enum(['zoom', 'show']),
+    /** Доля кадра, за которую камера успевает прочитать матрицу: правит «желе». */
+    rolling: share,
+  }).optional(),
   /** Форму клипа задаёт другая дорожка (CL-09). Сама она при этом не видна. */
   matte: z.object({ trackId: id, by: z.enum(['alpha', 'luma']), inverted: z.boolean() }).optional(),
   audio: z.object({
@@ -214,6 +229,8 @@ export const projectDocSchema = z.object({
   mediaRefs: z.record(id, mediaRefSchema),
   /** Галерея: сохранённые кадры с цветокоррекцией (CC-19). thumb: маленькая картинка в data-адресе. */
   stills: z.record(id, gradeSchema.extend({ id, at: z.int(), name: z.string().max(100), thumb: z.string().max(30_000).refine((s) => /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]*$/.test(s)) })).optional(),
+  /** Разборы движения камеры для стабилизации. Лежат отдельно от клипов, чтобы правка клипа не таскала их с собой. */
+  analyses: z.record(id, analysisSchema).optional(),
   styles: z.record(id, z.object({ id, name: z.string().max(200), props: z.record(z.string(), z.unknown()) })),
 });
 
@@ -228,6 +245,7 @@ export type Motion = z.infer<typeof motionSchema>;
 export type Marker = z.infer<typeof markerSchema>;
 export type Transition = z.infer<typeof transitionSchema>;
 export type MediaRef = z.infer<typeof mediaRefSchema>;
+export type Analysis = z.infer<typeof analysisSchema>;
 export type Still = NonNullable<ProjectDoc['stills']>[string];
 export type Bin = ProjectDoc['bins'][string];
 

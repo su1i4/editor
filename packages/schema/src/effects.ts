@@ -24,12 +24,16 @@ export type EffectDef = {
   params: Record<string, ParamDef>;
   /** clip: до движения, внутри клипа. frame: после, может выйти за края клипа. */
   space?: 'clip' | 'frame';
+  /** Прошлые кадры нужны в полный размер, а не уменьшенные. */
+  fine?: boolean;
+  /** Показывает время: числа для него считает движок. */
+  clock?: boolean;
   /** Картинка меняется со временем, даже если ключей нет. */
   animated?: boolean;
   /** Сколько прошлых кадров нужно. */
   history?: (v: (name: string) => number) => number[];
 };
-export const EFFECT_GROUPS = ['color', 'blur', 'sharp', 'distort', 'style', 'light', 'film', 'shape', 'motion', 'key'] as const;
+export const EFFECT_GROUPS = ['color', 'blur', 'sharp', 'distort', 'style', 'light', 'film', 'shape', 'motion', 'key', 'generate', 'repair'] as const;
 export type EffectGroup = (typeof EFFECT_GROUPS)[number];
 
 const n = (min: number, max: number, value: number, step?: number, unit?: '%' | '°'): ParamDef => ({ type: 'number', min, max, value, ...(step ? { step } : {}), ...(unit ? { unit } : {}) });
@@ -135,6 +139,19 @@ const defs = {
   /** Человек без зелёного экрана (MK-10). matte: файл с силуэтом, from: с какой секунды исходника он начинается. */
   removeBackground: { group: 'key', params: { matte: { type: 'image', value: '' }, from: n(0, 1e6, 0), shift: pct(0, 100, -100), softness: pct(0), clean: pct(40), show: bool(false) } },
   lumaKey: { group: 'key', params: { threshold: pct(20), softness: pct(10), invert: bool(false), matte: bool(false) } },
+  // генерация: рисуется поверх клипа, на слое коррекции работает сама по себе
+  fill: { group: 'generate', params: { color: color('#1e6fff'), opacity: pct(100) } },
+  gradient: { group: 'generate', params: { kind: choice('linear', 'linear', 'radial'), start: color('#ff5f6d'), end: color('#3a1c71'), angle: deg(90), size: pct(100, 300, 1), center, opacity: pct(100) } },
+  grid: { group: 'generate', params: { size: n(0.5, 100, 10, 0.5, '%'), width: n(0.02, 10, 0.2, 0.02, '%'), angle: deg(0), color: color('#ffffff'), opacity: pct(60), center } },
+  fractal: { group: 'generate', animated: true, params: { size: n(1, 200, 40, 1, '%'), contrast: pct(100, 400), speed: n(0, 10, 1, 0.1), dark: color('#000000'), light: color('#ffffff'), opacity: pct(100) } },
+  particles: { group: 'generate', animated: true, params: { count: pct(40), size: n(0.05, 10, 0.8, 0.05, '%'), spread: pct(60), speed: n(0, 100, 10, 0.5, '%'), angle: deg(90), sway: pct(40), softness: pct(50), twinkle: pct(30), color: color('#ffffff'), opacity: pct(80) } },
+  timer: { group: 'generate', animated: true, clock: true, params: { mode: choice('count', 'count', 'countdown'), begin: n(0, 359_999, 0, 1), format: choice('ms', 'ms', 'hms', 'tenths'), position: center, size: n(1, 100, 12, 0.5, '%'), color: color('#ffffff'), plate: pct(0), opacity: pct(100) } },
+  timecode: { group: 'generate', animated: true, clock: true, params: { clock: choice('sequence', 'sequence', 'clip', 'source'), position: { type: 'point', value: { x: 0.5, y: 0.92 } }, size: n(1, 100, 5, 0.5, '%'), color: color('#ffffff'), plate: pct(60), opacity: pct(100) } },
+  // ремонт
+  denoise: { group: 'repair', fine: true, params: { temporal: pct(60), spatial: pct(30), frames: n(1, 6, 3, 1), detail: pct(20) }, history: (v) => (v('temporal') > 0 ? past(v('frames'), 1) : []) },
+  deinterlace: { group: 'repair', params: { field: choice('top', 'top', 'bottom'), threshold: pct(4, 50) } },
+  deband: { group: 'repair', animated: true, params: { strength: pct(50), radius: n(0.1, 10, 2, 0.1, '%'), grain: pct(20) } },
+  deflicker: { group: 'repair', params: { strength: pct(80), frames: n(2, 10, 6, 1), bars: bool(true) }, history: (v) => past(v('frames'), 1) },
 } as const satisfies Record<string, EffectDef>;
 
 export type EffectType = keyof typeof defs;

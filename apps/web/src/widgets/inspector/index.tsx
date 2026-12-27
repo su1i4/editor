@@ -18,7 +18,7 @@ import { SoundFields } from './sound';
 import { ColorTagField, TimeFields } from './time';
 import { AnimFields, LookFields, ShapeFields, TextFields } from './title';
 import { TransitionPanel } from './transition';
-import { MaskTrack, MatteFields, Silhouette, Tracking } from './vision';
+import { MaskTrack, MatteFields, Silhouette, Stabilize, Tracking } from './vision';
 import { EasingSelect, NumberField, Slider } from './controls';
 import { paired, ParamField, pathKey, Property, useLocalTime, type KeyPick, type Keys } from './property';
 
@@ -120,6 +120,7 @@ function Clip({ item, workspaceId, readOnly }: { item: Item; workspaceId: string
           <MatteFields item={item} readOnly={readOnly} />
           <Masks {...row} masks={item.masks.filter((m) => !owned.has(m.id))} effectId={null} />
         </Section>}
+        {item.kind === 'media' && !sound && ref?.kind !== 'image' && <Section title={t('stabilize')} closed={!item.stabilize}><Stabilize item={item} readOnly={readOnly} /></Section>}
         {item.kind === 'media' && !sound && ref?.kind !== 'image' && <Section title={t('tracking')} closed={!item.trackers?.length}><Tracking item={item} readOnly={readOnly} /></Section>}
         {!adjustment && ref?.kind !== 'image' && ref && <Section title={t('time')} closed={!item.time.curve.keys?.length && item.time.curve.value === 1 && !item.time.reverse}><TimeFields item={item} readOnly={readOnly} />{!sound && <ColorTagField mediaRef={ref} readOnly={readOnly} />}</Section>}
         {item.effects.map((e, i) => <EffectBlock key={e.id} {...row} effect={e} index={i} workspaceId={workspaceId} />)}

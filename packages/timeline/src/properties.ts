@@ -1,4 +1,4 @@
-import { BLEND_MODES, effectDef, EFFECT_TYPES, effectSchema, isSoundEffect, itemSchema, MASK_KINDS, MASK_PARAMS, maskSchema, MAX_GAIN, pathNodeSchema, SOUND_EFFECT_TYPES, type Animatable, type Effect, type Item, type Key, type Mask, type ParamDef, type PathNode, trackerSchema } from '@editor/schema';
+import { analysisSchema, BLEND_MODES, effectDef, EFFECT_TYPES, effectSchema, isSoundEffect, itemSchema, MASK_KINDS, MASK_PARAMS, maskSchema, MAX_GAIN, pathNodeSchema, SOUND_EFFECT_TYPES, type Animatable, type Effect, type Item, type Key, type Mask, type ParamDef, type PathNode, trackerSchema } from '@editor/schema';
 import { z } from 'zod';
 import { defineCommand, refuse } from './command.js';
 import { defaultMotion } from './items.js';
@@ -434,6 +434,26 @@ export const pinCorners = defineCommand({
     const next = { ...pin, enabled: true, params: { ...pin.params, ...params } };
     e.put({ ...i, motion: { ...defaultMotion(), fit: 'stretch' }, effects: old ? i.effects.map((x) => (x === old ? next : x)) : [...i.effects, next] });
     return e.finish();
+  },
+});
+/** CL-07. analysis: свежий разбор камеры, если его только что посчитали. */
+export const setStabilize = defineCommand({
+  id: 'timeline.setStabilize',
+  args: z.object({ ...seq, itemId: id, stabilize: itemSchema.shape.stabilize.unwrap().nullable(), analysis: analysisSchema.optional() }),
+  run(doc, a, ctx) {
+    const { e, i } = one(doc, a, ctx);
+    const analyses = { ...doc.analyses, ...(a.analysis ? { [a.analysis.id]: a.analysis } : {}) };
+    if (a.stabilize && !Object.hasOwn(analyses, a.stabilize.analysis)) refuse('NOT_FOUND');
+    const { stabilize: _old, ...rest } = i;
+    e.put(a.stabilize ? { ...rest, stabilize: a.stabilize } : rest);
+    const next = e.finish();
+    // Разбор, который больше никому не нужен, убираем: он большой.
+    const used = new Set(Object.values(next.sequences).flatMap((s) => Object.values(s.items).flatMap((x) => x.stabilize?.analysis ?? [])));
+    const kept = Object.fromEntries(Object.entries(analyses).filter(([k]) => used.has(k)));
+    const same = Object.keys(kept).length === Object.keys(doc.analyses ?? {}).length && !a.analysis;
+    if (same) return next;
+    const { analyses: _was, ...body } = next;
+    return Object.keys(kept).length ? { ...body, analyses: kept } : body;
   },
 });
 /** CL-09. */

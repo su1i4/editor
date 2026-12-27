@@ -33,6 +33,8 @@ const html = await (await fetch(`${base}/register`)).text();
 const script = /\/_next\/static\/[^"]+\.js/.exec(html)?.[0];
 assert.ok(script, 'на странице нет скриптов');
 assert.equal((await fetch(base + script)).status, 200, script);
+// Модели и onnxruntime лежат рядом с сайтом: без них не работают лица и удаление фона.
+for (const f of ['faces.onnx', 'person.onnx', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.asyncify.wasm', 'ort-wasm-simd-threaded.asyncify.mjs']) assert.equal((await fetch(`${base}/vision/${f}`, { method: 'HEAD' })).status, 200, f);
 step('Сайт открывается');
 
 await call('POST', '/auth/register', { email: `smoke-${randomUUID()}@example.com`, password: randomUUID(), name: 'Проверка' });

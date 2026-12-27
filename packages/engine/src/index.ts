@@ -18,3 +18,4 @@ export { SCOPES, type ScopeKind } from './scopes';
 export { flatten, maskOutline, maskPlane, maskShape } from './effects/masks';
 export { curveTable } from './effects/runner';
 export * from './vision';
+export type { Steady } from './vision/steady';

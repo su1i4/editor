@@ -11,15 +11,15 @@ import {
   Input,
   Mp4OutputFormat,
   Output,
-  type VideoSample,
+  VideoSample,
 } from 'mediabunny';
 import { registerAacEncoder } from '@mediabunny/aac-encoder';
 import type { JobEvent, JobRequest, JobResult } from './protocol';
-import { Renderer } from './renderer';
-import { hasSource, LayerIndex, smoothAt, sourceOfSpan, sourceTickAt } from './scene';
+import { Renderer, type Mix } from './renderer';
+import { hasSource, LayerIndex, NEUTRAL_COLOR, smoothAt, sourceOfSpan, sourceTickAt, type Layer } from './scene';
 import { bookFor } from './text';
 import { frameLedger, openSource, release, type FrameSource } from './source';
-import { frameDuration, ticksToSeconds } from '@editor/schema';
+import { EFFECT_TYPES, EFFECTS, frameDuration, ticksToSeconds, type EffectType, type Motion } from '@editor/schema';
 
 const post = (e: JobEvent, transfer: Transferable[] = []) =>
   (self as unknown as Worker).postMessage(e, transfer);
@@ -115,7 +115,7 @@ async function still(req: Extract<JobRequest, { type: 'still' }>): Promise<JobRe
     const book = await bookFor(scene, req.fonts);
     if (book) renderer.setFonts(book);
     const active = new LayerIndex(scene).at(tick);
-    const mixes = new Map<string, { sample: VideoSample; weight: number }>();
+    const mixes = new Map<string, Mix>();
     const open = async (id: string): Promise<FrameSource | null> => {
       const spec = req.sources[id];
       const at = spec?.original ?? spec?.proxy;
@@ -146,7 +146,7 @@ async function still(req: Extract<JobRequest, { type: 'still' }>): Promise<JobRe
       if (frame) samples.set(layer.id, frame);
       const how = frame && smoothAt(layer, tick, frameDuration(scene.fps), source.step);
       const next = how && (await source.frameAt(how.seconds));
-      if (next) mixes.set(layer.id, { sample: next, weight: how.weight ?? source.phase(frame, ticksToSeconds(sourceTickAt(layer, tick)!)) });
+      if (next) mixes.set(layer.id, { sample: next, flow: how.flow, weight: how.weight ?? source.phase(frame, ticksToSeconds(sourceTickAt(layer, tick)!)) });
     }
     renderer.renderFrame(scene, active, samples, tick, 'fit', mixes);
     for (const m of mixes.values()) release(m.sample);
@@ -237,8 +237,53 @@ async function makeTestClip(width: number, height: number, seconds: number): Pro
   return result(output, codec, 'aac');
 }
 
+// ---------- сколько стоит эффект (FX-04) ----------
+
+async function loads(forceCopy: boolean): Promise<Record<string, number>> {
+  const [width, height] = [1920, 1080];
+  const renderer = await Renderer.create(new OffscreenCanvas(width, height), forceCopy);
+  const canvas = new OffscreenCanvas(width, height);
+  const g = canvas.getContext('2d')!;
+  // Пёстрая картинка: на чёрном кадре многие эффекты почти ничего не делают.
+  for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 47} 60% ${20 + (i % 7) * 10}%)`; g.fillRect((i * 173) % width, (i * 97) % height, 60 + (i % 9) * 30, 40 + (i % 5) * 30); }
+  const sample = new VideoSample(canvas, { timestamp: 0, duration: 1 / 30 });
+  const fps = { num: 30, den: 1 };
+  const tick = 240_000;
+  const motion: Motion = { x: { value: 0.5 }, y: { value: 0.5 }, scaleX: { value: 1 }, scaleY: { value: 1 }, rotation: { value: 0 }, anchorX: { value: 0.5 }, anchorY: { value: 0.5 }, crop: { left: { value: 0 }, right: { value: 0 }, top: { value: 0 }, bottom: { value: 0 }, feather: { value: 0 } }, fit: 'fit' };
+  const layerOf = (type: string | null): Layer => ({
+    id: `l-${type}`, name: '', start: 0, duration: 1e9, sourceIn: 0, lane: 0, x: 0.5, y: 0.5, scale: 1, opacity: 1, volume: 0, color: NEUTRAL_COLOR,
+    look: { kind: 'media', motion, opacity: { value: 1 }, blend: 'normal', masks: [], effects: type ? [{ id: 'e', type, version: 1, enabled: true, amount: { value: 1 }, params: Object.fromEntries(Object.entries(EFFECTS[type as EffectType].params).map(([k, p]) => [k, { value: p.value }])), maskIds: [], seed: 1 }] : [] },
+  });
+  /** Второе по скорости время из пяти: первое бывает случайно быстрым, остальные ловят чужую работу. */
+  const time = async (layer: Layer) => {
+    const all = new Map([[layer.id, sample]]);
+    for (const t of renderer.missing(layer, tick, fps)) renderer.keep(layer, t, sample);
+    renderer.renderFrame({ width, height, fps }, [layer], all, tick);
+    await renderer.finish();
+    const runs: number[] = [];
+    for (let i = 0; i < 5; i++) { const t0 = performance.now(); renderer.renderFrame({ width, height, fps }, [layer], all, tick); await renderer.finish(); runs.push(performance.now() - t0); if (runs[0]! > 120) break; }
+    return runs.sort((a, b) => a - b)[Math.min(1, runs.length - 1)]!;
+  };
+  try {
+    // Заливка почти бесплатна: от неё и считаем, чтобы не приписать эффекту сам показ кадра.
+    const base = await time(layerOf('invert'));
+    const ms: Record<string, number> = {};
+    const until = performance.now() + 30_000;
+    for (const type of EFFECT_TYPES) {
+      if (performance.now() > until) break;
+      if (type === 'lut' || type === 'removeBackground') continue;
+      ms[type] = Math.max(0, (await time(layerOf(type))) - base);
+    }
+    return ms;
+  } finally {
+    sample.close();
+    renderer.destroy();
+  }
+}
+
 self.onmessage = async ({ data }: MessageEvent<JobRequest>) => {
   try {
+    if (data.type === 'loads') return post({ type: 'loads', ms: await loads(data.forceCopy) });
     const r =
       data.type === 'proxy'
         ? await makeProxy(data.file)

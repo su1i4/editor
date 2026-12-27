@@ -1,5 +1,6 @@
-import { defaultCaptionStyle, secondsToTicks, isSoundEffect, transitionDef, type CaptionStyle, type Item, type ProjectDoc, type Sequence, type Transition } from '@editor/schema';
-import { matteId, NEUTRAL_COLOR, type Art, type AudioClip, type Crossing, type Crossings, type Layer, type Look, type Scene, type Span } from './scene';
+import { defaultCaptionStyle, secondsToTicks, ticksToSeconds, isSoundEffect, transitionDef, type Analysis, type CaptionStyle, type Item, type ProjectDoc, type Sequence, type Transition } from '@editor/schema';
+import { steadyPath, type Steady } from './vision/steady';
+import { matteId, NEUTRAL_COLOR, shownFrom, shownTo, sourceTickAt, type Art, type AudioClip, type Crossing, type Crossings, type Layer, type Look, type Scene, type Span } from './scene';
 
 type Edges = { in?: Transition; out?: Transition };
 type Cached<T> = { lane: number | string; edges: Edges; limit: number | undefined; made: T };
@@ -56,6 +57,15 @@ function workOf(i: Item): Pick<AudioClip, 'work'> {
   return { work: { effects, pan, ...(channels ? { channels } : {}), ...(gain ? { gain } : {}) } };
 }
 
+/** Поправки для той части файла, которую клип показывает, вместе с запасом под переходы. */
+export function steadyOf(i: Item, a: Analysis, e: Edges = {}, limit?: number): Steady {
+  const s = span(i, e, limit);
+  const [from, to] = [shownFrom(s), shownTo(s) - 1];
+  let [lo, hi] = [Infinity, -Infinity];
+  for (let k = 0; k <= 64; k++) { const at = ticksToSeconds(sourceTickAt(s, Math.round(from + ((to - from) * k) / 64))!); lo = Math.min(lo, at); hi = Math.max(hi, at); }
+  return steadyPath(a, i.stabilize!, lo, hi);
+}
+
 /** Переводит секвенцию проекта в то, что понимает плеер. */
 export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: boolean; /** Титр, который сейчас набирают: показываем его без анимации. */ calm?: string | undefined } = {}): Scene {
   const videos = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => t.kind === 'video');
@@ -105,16 +115,17 @@ export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: 
       const calm = i.id === o.calm;
       const by = i.matte && lanes.get(i.matte.trackId);
       const hidden = veiled.has(i.trackId);
-      const place = `${lane}/${by ?? ''}/${hidden}`;
+      const place = `${lane}/${by ?? ''}/${hidden}/${i.stabilize && doc.analyses?.[i.stabilize.analysis] ? 1 : 0}`;
+      const shaky = i.stabilize && doc.analyses?.[i.stabilize.analysis];
       const cutter = i.effects.find((x) => x.enabled && x.type === 'removeBackground');
       const file = cutter && doc.mediaRefs[String(cutter.params.matte?.value ?? '')];
       const layer = (): Layer => {
         const look: Look = { kind: adjustment ? 'adjustment' : drawn ? 'graphic' : 'media', motion: i.motion, opacity: i.opacity, blend: i.blend, effects: i.effects.filter((x) => x.enabled), masks: i.masks, ...(i.matte && by !== undefined ? { matte: { lane: by, by: i.matte.by, inverted: i.matte.inverted } } : {}) };
         return {
           ...span(i, e, limit), name: '', lane, ...PLAIN, look,
-          ...(hidden ? { veiled: true } : {}),
+          ...(hidden ? { veiled: true } : {}), ...(shaky ? { steady: steadyOf(i, shaky, e, limit) } : {}),
           ...(drawn ? { art: { graphic: calm ? { ...i.graphic!, anim: {} } : i.graphic!, ...(i.text ? { text: i.text } : {}), ...(i.shape ? { shape: i.shape } : {}) } } : {}),
-          ...(i.time.interpolation === 'nearest' || limit === undefined ? {} : { smooth: true }),
+          ...(i.time.interpolation === 'nearest' || limit === undefined ? {} : { smooth: i.time.interpolation }),
         };
       };
       scene.layers.push(calm ? layer() : cached(layers, i, place, e, limit, layer));

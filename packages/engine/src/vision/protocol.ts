@@ -8,6 +8,7 @@ export type VisionRequest =
   /** Первый кадр тот, на котором стоит маска. Назад: кадры идут в обратном порядке. outline: контур в долях клипа. */
   | { type: 'track'; source: SourceSpec; shots: Shot[]; mode: TrackMode; outline: Spot[] }
   | { type: 'points'; source: SourceSpec; shots: Shot[]; spots: Spot[] }
+  | { type: 'camera'; source: SourceSpec; from: number; to: number }
   | { type: 'faces'; source: SourceSpec; shots: Shot[]; assets: string }
   | { type: 'person'; source: SourceSpec; from: number; to: number; assets: string };
 
@@ -22,6 +23,7 @@ export type VisionEvent =
   | { type: 'step'; t: Tick; plane?: readonly number[]; spots?: number[] }
   | { type: 'tracked'; /** Преобразование из первого кадра в каждый. */ planes: { t: Tick; plane: readonly number[] }[]; lostAt: Tick | null }
   | { type: 'pointed'; points: { t: Tick; v: number[] }[]; lostAt: Tick | null }
+  | { type: 'camera'; from: number; step: number; aspect: number; data: number[]; lost: number }
   | { type: 'faces'; faces: FoundFace[] }
   | { type: 'person'; file: Blob; from: number; device: 'gpu' | 'cpu' }
   | { type: 'error'; code: VisionError; message: string };

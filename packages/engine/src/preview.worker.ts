@@ -1,7 +1,7 @@
 import { frameDuration, frameToTick, TICKS_PER_SECOND, tickToFrame, ticksToSeconds, type Lut, type Tick } from '@editor/schema';
 import type { VideoSample } from 'mediabunny';
 import { wallNow, type PreviewEvent, type PreviewRequest, type PreviewStats, type SourceSpec } from './protocol';
-import { Renderer } from './renderer';
+import { Renderer, type Mix } from './renderer';
 import { hasSource, LayerIndex, shownFrom, smoothAt, sourceOfSpan, sourceTickAt, type Layer, type Scene } from './scene';
 import type { ScopeKind } from './scopes';
 import type { ViewMode } from './shaders';
@@ -92,8 +92,8 @@ function forget(id: string) {
 /** Нужны, чтобы перерисовать картинку при движении ползунка на паузе. */
 const current = new Map<string, { sample: VideoSample; layer: Layer }>();
 /** Вторые кадры для смешивания. */
-const mixes = new Map<string, { sample: VideoSample; weight: number }>();
-function setMix(id: string, next: { sample: VideoSample; weight: number } | null) {
+const mixes = new Map<string, Mix>();
+function setMix(id: string, next: Mix | null) {
   release(mixes.get(id)?.sample);
   if (next) mixes.set(id, next);
   else mixes.delete(id);
@@ -278,7 +278,7 @@ function loop() {
       const first = current.get(layer.id)?.sample;
       const how = s && first ? smoothAt(layer, currentTick, frameDuration(scene.fps), s.step) : null;
       const next = how && f.feed.peek(how.seconds);
-      setMix(layer.id, next && how ? { sample: next, weight: how.weight ?? s!.phase(first!, ticksToSeconds(sourceTickAt(layer, currentTick)!)) } : null);
+      setMix(layer.id, next && how ? { sample: next, flow: how.flow, weight: how.weight ?? s!.phase(first!, ticksToSeconds(sourceTickAt(layer, currentTick)!)) } : null);
     } else if (mixes.has(layer.id)) setMix(layer.id, null);
     starved ||= got.starved;
   }
@@ -378,7 +378,7 @@ async function showFrame(tick: Tick, original: boolean, stillWanted: () => boole
   const layers = index.at(tick).filter(hasSource);
   let failed: unknown;
   await loadMaps(layers, tick);
-  const seconds = new Map<string, { sample: VideoSample; weight: number }>();
+  const seconds = new Map<string, Mix>();
   const frames = await Promise.all(
     layers.map(async (layer) => {
       const id = sourceOfSpan(layer);
@@ -395,7 +395,7 @@ async function showFrame(tick: Tick, original: boolean, stillWanted: () => boole
         const first = (await source?.frameAt(ticksToSeconds(sourceTickAt(layer, tick)!))) ?? null;
         const how = first && smoothAt(layer, tick, frameDuration(scene!.fps), source!.step);
         const next = how && (await source!.frameAt(how.seconds));
-        if (next) seconds.set(layer.id, { sample: next, weight: how.weight ?? source!.phase(first, ticksToSeconds(sourceTickAt(layer, tick)!)) });
+        if (next) seconds.set(layer.id, { sample: next, flow: how.flow, weight: how.weight ?? source!.phase(first, ticksToSeconds(sourceTickAt(layer, tick)!)) });
         return first;
       } catch (e) {
         failed = e;

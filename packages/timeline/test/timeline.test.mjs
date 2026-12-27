@@ -639,6 +639,19 @@ test('маска пером, трекинг, правка на середине,
   b.run(t.pinCorners, { itemId: right, corners: { topLeft: corner(0.2, 0.1), topRight: corner(0.6, 0.1), bottomRight: corner(0.6, 0.7), bottomLeft: corner(0.1, 0.7) } });
   const pins = own(right).effects.filter((e) => e.type === 'cornerPin');
   assert.deepEqual([pins.length, pins[0].params.topLeft.keys.length, pins[0].params.topLeft.value.x, own(right).motion.fit], [1, 2, 0.2, 'stretch']);
+  // Стабилизация: разбор живёт отдельно, пока нужен хоть одному клипу.
+  const steady = { analysis: 'an', mode: 'smooth', strength: 0.5, crop: 0.3, edges: 'zoom', rolling: 0 };
+  const analysis = { id: 'an', mediaRefId: 'long', from: 0, step: 0.04, aspect: 1.5, data: [1, 2, 3, 4] };
+  b.fails(t.setStabilize, { itemId: id, stabilize: steady }, 'NOT_FOUND');
+  const before = b.doc;
+  b.run(t.setStabilize, { itemId: id, stabilize: steady, analysis }).run(t.setStabilize, { itemId: right, stabilize: { ...steady, mode: 'tripod' } });
+  assert.deepEqual(Object.keys(b.doc.analyses), ['an']);
+  assert.equal(t.apply(b.doc, t.invert(t.diff(before, b.doc))).analyses, undefined);
+  assert.ok(projectDocSchema.safeParse(b.doc).success);
+  b.run(t.setStabilize, { itemId: id, stabilize: null });
+  assert.ok(b.doc.analyses.an);
+  b.run(t.setStabilize, { itemId: right, stabilize: null });
+  assert.equal(b.doc.analyses, undefined);
   b.run(t.setMatte, { itemId: id, matte: null }).run(t.removeTracker, { itemId: id, trackerId: 'p' }).run(t.setMaskTrack, { itemId: id, maskId: oval, track: null });
   assert.ok(!own().matte && !own().trackers && !own().masks[2].track);
 });

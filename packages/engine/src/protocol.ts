@@ -55,6 +55,8 @@ export type PreviewEvent =
 
 export type JobRequest =
   | { type: 'proxy'; file: File }
+  /** Сколько стоит каждый эффект на этой видеокарте (FX-04). */
+  | { type: 'loads'; forceCopy: boolean }
   | { type: 'testClip'; width: number; height: number; seconds: number }
   | { type: 'still'; scene: Scene; tick: Tick; sources: Record<string, SourceSpec>; luts?: Luts; fonts?: FontBytes; forceCopy: boolean };
 
@@ -70,5 +72,6 @@ export type JobResult = {
 
 export type JobEvent =
   | { type: 'progress'; value: number }
+  | { type: 'loads'; ms: Record<string, number> }
   | ({ type: 'done' } & JobResult)
   | { type: 'error'; message: string };

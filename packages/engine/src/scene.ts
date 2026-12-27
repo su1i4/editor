@@ -1,3 +1,4 @@
+import type { Steady } from './vision/steady.ts';
 import type { Work } from './dsp/chain.ts';
 import { sourceOffset, ticksToSeconds, type Animatable, type Effect, type FadeShape, type Item, type Mask, type Motion, type Rational, type SpeedCurve, type Tick, type Graphic, type Shape, type TextBlock } from '@editor/schema';
 
@@ -68,12 +69,14 @@ export type Layer = Span & {
   /** Есть у клипов проекта. Без него действуют простые x, y, scale ниже. */
   look?: Look;
   cross?: Crossings;
+  /** Поправки стабилизации по кадрам файла (CL-07). */
+  steady?: Steady;
   /** Силуэт к слою, чей номер в id до решётки: сам в кадр не рисуется (MK-10). */
   helper?: boolean;
   /** Дорожка скрыта и нужна только как форма для другой. */
   veiled?: boolean;
-  /** Между кадрами исходника показывать смесь соседних (CL-06). */
-  smooth?: boolean;
+  /** Что показывать между кадрами исходника: смесь соседних или дорисованный кадр (CL-06). */
+  smooth?: 'blend' | 'flow';
   name: string;
   /** Номер видеодорожки снизу вверх. На одной дорожке слои не пересекаются. */
   lane?: number;
@@ -139,7 +142,7 @@ export function sourceTickAt(s: Span, tick: Tick): Tick | null {
 }
 
 /** Второй кадр для смешивания. weight null: вес зависит от того, насколько далеко ушёл первый кадр. */
-export function smoothAt(l: Layer, tick: Tick, frame: Tick, step: number): { seconds: number; weight: number | null } | null {
+export function smoothAt(l: Layer, tick: Tick, frame: Tick, step: number): { seconds: number; weight: number | null; flow: boolean } | null {
   if (!l.smooth || !step) return null;
   const a = sourceTickAt(l, tick);
   if (a === null) return null;
@@ -147,7 +150,7 @@ export function smoothAt(l: Layer, tick: Tick, frame: Tick, step: number): { sec
   if (moved < 1) return null;
   // Ускорение: кадр накрывает кусок исходника, берём его начало и середину. Замедление: этот кадр и следующий.
   const [seconds, weight] = moved > frame * 1.01 ? [ticksToSeconds(a + moved / 2), 0.5] : [ticksToSeconds(a) + step, null];
-  return l.limit !== undefined && seconds > ticksToSeconds(l.limit) ? null : { seconds, weight };
+  return l.limit !== undefined && seconds > ticksToSeconds(l.limit) ? null : { seconds, weight, flow: l.smooth === 'flow' && weight === null };
 }
 
 /** Какие файлы нужны звуку: сами клипы и импульсы комнат. */

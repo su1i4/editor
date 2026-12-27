@@ -2,13 +2,14 @@
 
 import { effectDef, TRACK_MODES, type Effect, type Item, type Mask, type TrackMode } from '@editor/schema';
 import type { FoundFace } from '@editor/engine';
-import { removeTracker, setMaskTrack, setMany, setMatte } from '@editor/timeline';
+import { removeTracker, setMaskTrack, setMany, setMatte, setStabilize } from '@editor/timeline';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
-import { attachClip, attachEffect, coverFaces, findFaces, findPerson, pointParams, silhouetteShort, trackMask, useEditor, useEditorState, useSequence, type Direction, type Vision } from '@/features/editor';
+import { attachClip, attachEffect, coverFaces, findFaces, findPerson, pointParams, silhouetteShort, stabilize, trackMask, useEditor, useEditorState, useSequence, type Direction, type Vision } from '@/features/editor';
 import { addSilhouette } from '@/features/upload';
 import { Button } from '@/shared/ui';
+import { NumberField, Slider } from './controls';
 
 const ICON: Record<Exclude<Direction, 'both'>, string> = { back: 'M8 3 3 8l5 5zM13 3 8 8l5 5z', stepBack: 'M11 3 6 8l5 5zM3 3h1.500v10H3z', step: 'M5 3l5 5-5 5zM11.500 3H13v10h-1.500z', forward: 'M8 3l5 5-5 5zM3 3l5 5-5 5z' };
 const pick = 'h-7 min-w-0 rounded bg-raised px-1 disabled:opacity-50';
@@ -184,6 +185,36 @@ export function MatteFields({ item, readOnly }: { item: Item; readOnly: boolean 
         {m && <select aria-label={t('matteBy')} value={m.by} disabled={readOnly} onChange={(e) => set({ by: e.target.value as 'alpha' })} className={pick}>{(['alpha', 'luma'] as const).map((k) => <option key={k} value={k}>{t(`mattes.${k}`)}</option>)}</select>}
         {m && <label className="flex items-center gap-1 text-muted"><input type="checkbox" checked={m.inverted} disabled={readOnly} onChange={(e) => set({ inverted: e.target.checked })} className="size-4 accent-accent" />{t('invert')}</label>}
       </div>
+    </div>
+  );
+}
+
+const CALM: Omit<NonNullable<Item['stabilize']>, 'analysis'> = { mode: 'smooth', strength: 0.5, crop: 0.3, edges: 'zoom', rolling: 0 };
+/** Стабилизация (CL-07): разбор один раз, дальше всё крутится сразу. */
+export function Stabilize({ item, readOnly }: { item: Item; readOnly: boolean }) {
+  const t = useTranslations('look');
+  const s = useEditor();
+  const vision = useEditorState((x) => x.vision);
+  const v = item.stabilize;
+  if (vision?.itemId === item.id && vision.kind === 'camera') return <div className="pl-7"><Progress vision={vision} /></div>;
+  const set = (more: Partial<typeof CALM>, done = true) => { const args = { itemId: item.id, stabilize: { ...v!, ...more } }; if (done) s.settle(setStabilize, args); else s.tweak(setStabilize, args); };
+  const row = 'grid grid-cols-[1.25rem_7.500rem_minmax(0,1fr)] items-center gap-x-2 text-sm';
+  const number = (k: 'strength' | 'crop' | 'rolling') => {
+    const f = { label: t(`steady.${k}`), disabled: readOnly, value: v![k] * 100, min: 0, max: 100, step: 1, onDrag: (x: number) => set({ [k]: x / 100 }, false), onCommit: (x: number) => set({ [k]: x / 100 }), onCancel: () => void s.settle(null) };
+    return <div className={row}><span /><span className="truncate text-muted" title={t(`steadyHint.${k}`)}>{t(`steady.${k}`)}</span><div className="flex items-center gap-2"><NumberField {...f} digits={0} unit="%" /><Slider {...f} /></div></div>;
+  };
+  const choice = (k: 'mode' | 'edges', label: string, all: [string, string][]) => (
+    <label className={row}><span /><span className="truncate text-muted">{label}</span><select aria-label={label} value={v![k]} disabled={readOnly} onChange={(e) => set({ [k]: e.target.value } as Partial<typeof CALM>)} className={`${pick} justify-self-start`}>{all.map(([x, name]) => <option key={x} value={x}>{name}</option>)}</select></label>
+  );
+  return (
+    <div className="grid gap-1">
+      {v && <>{choice('mode', t('steady.mode'), [['smooth', t('steadies.smooth')], ['tripod', t('steadies.tripod')]])}{v.mode === 'smooth' && number('strength')}{choice('edges', t('steady.edges'), [['zoom', t('steadies.zoom')], ['show', t('steadies.show')]])}{v.edges === 'zoom' && number('crop')}{number('rolling')}</>}
+      {!readOnly && (
+        <div className="flex flex-wrap gap-2 pl-7">
+          <Button disabled={!!vision} onClick={() => { const { analysis: _old, ...now } = v ?? { ...CALM, analysis: '' }; void stabilize(s, item.id, now); }}>{t(v ? 'steadyAgain' : 'steadyGo')}</Button>
+          {v && <Button onClick={() => s.run(setStabilize, { itemId: item.id, stabilize: null })}>{t('steadyOff')}</Button>}
+        </div>
+      )}
     </div>
   );
 }

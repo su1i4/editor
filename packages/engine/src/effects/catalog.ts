@@ -25,6 +25,33 @@ const NEAR = (c: string) => `let hs = hsv(c.rgb); let hk = hsv(${c}); let dh = a
 const FLOW = `vec2f(noise(uv * vec2f(aspect(), 1.0) / p_size() + u.seed + u.time * p_speed()), noise(uv * vec2f(aspect(), 1.0) / p_size() + 57.0 + u.seed - u.time * p_speed())) - 0.5`;
 
 /** Все шейдеры каталога. Описание параметров лежит в schema/src/effects.ts. */
+/** Цифры табло: семь сегментов, рисуются формулой и поэтому чёткие в любом размере. 10 двоеточие, 11 точка. */
+const BOARD = `
+const SEGMENTS = array<u32, 10>(0x3Fu, 0x06u, 0x5Bu, 0x4Fu, 0x66u, 0x6Du, 0x7Du, 0x07u, 0x7Fu, 0x6Fu);
+fn bar(p: vec2f, a: vec2f, b: vec2f) -> f32 { let e = b - a; return length(p - a - e * clamp(dot(p - a, e) / dot(e, e), 0.0, 1.0)); }
+fn put(g: ptr<function, array<i32, 11>>, n: i32, v: i32) -> i32 { (*g)[n] = (v / 10) % 10; (*g)[n + 1] = v % 10; return n + 2; }
+/** p: от левого верхнего угла знака, высота 1, ширина цифры 0.5. */
+fn glyph(p: vec2f, k: i32) -> f32 {
+  if (k == 10) { return min(length(p - vec2f(0.09, 0.32)), length(p - vec2f(0.09, 0.68))) - 0.065; }
+  if (k == 11) { return length(p - vec2f(0.09, 0.93)) - 0.065; }
+  let l = 0.07; let r = 0.43; let t = 0.07; let m = 0.5; let b = 0.93; let s = SEGMENTS[k]; let g = 0.045; var d = 1e3;
+  if ((s & 1u) != 0u) { d = min(d, bar(p, vec2f(l + g, t), vec2f(r - g, t))); } if ((s & 2u) != 0u) { d = min(d, bar(p, vec2f(r, t + g), vec2f(r, m - g))); }
+  if ((s & 4u) != 0u) { d = min(d, bar(p, vec2f(r, m + g), vec2f(r, b - g))); } if ((s & 8u) != 0u) { d = min(d, bar(p, vec2f(l + g, b), vec2f(r - g, b))); }
+  if ((s & 16u) != 0u) { d = min(d, bar(p, vec2f(l, m + g), vec2f(l, b - g))); } if ((s & 32u) != 0u) { d = min(d, bar(p, vec2f(l, t + g), vec2f(l, m - g))); }
+  if ((s & 64u) != 0u) { d = min(d, bar(p, vec2f(l + g, m), vec2f(r - g, m))); }
+  return d - 0.06;
+}
+fn wide(k: i32) -> f32 { return select(0.62, 0.3, k >= 10); }
+fn board(uv: vec2f, g: ptr<function, array<i32, 11>>, n: i32, at: vec2f, size: f32, c: vec3f, plate: f32, opacity: f32) -> vec4f {
+  var all = -0.12; for (var i = 0; i < n; i++) { all += wide((*g)[i]); }
+  let p = rel(uv, at) / size + vec2f(all * 0.5, 0.5); let px = 1.0 / (u.size.y * size); var out = T(uv);
+  if (plate > 0.0) { let h = vec2f(all, 1.0) * 0.5 + 0.22; let q = abs(p - vec2f(all, 1.0) * 0.5) - h + 0.15; let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - 0.15; out = over(out, vec3f(0.0), clamp(0.5 - d / px, 0.0, 1.0) * plate * opacity); }
+  if (p.y < -0.1 || p.y > 1.1) { return out; }
+  var x = 0.0; var d = 1e3;
+  for (var i = 0; i < n; i++) { let k = (*g)[i]; if (abs(p.x - x - wide(k) * 0.5) < 0.6) { d = min(d, glyph(p - vec2f(x, 0.0), k)); } x += wide(k); }
+  return over(out, c, clamp(0.5 - d / px, 0.0, 1.0) * opacity);
+}`;
+
 export const SHADERS: Record<EffectType, Pass[]> = {
   // ---------- цвет ----------
   basic: one(`
@@ -285,6 +312,71 @@ export const SHADERS: Record<EffectType, Pass[]> = {
       rgb = mix(c.rgb, near / w, p_clean() * clamp((1.0 - m) * 3.0, 0.0, 1.0) * clamp(w, 0.0, 1.0));
     }
     return vec4f(rgb, c.a) * m;` }],
+  fill: one('return over(T(uv), p_color(), p_opacity());'),
+  gradient: one(`let v = rel(uv, p_center()); let d = dir(p_angle());
+    // Прямой градиент при размере 100% укладывается от края до края под любым углом.
+    let reach = (abs(d.x) * aspect() + abs(d.y)) * 0.5 * max(p_size(), 0.001);
+    let k = select(dot(v, d) / reach * 0.5 + 0.5, length(v) / (0.5 * length(vec2f(aspect(), 1.0)) * max(p_size(), 0.001)), p_kind() > 0.5);
+    let c = mix(p_start(), p_end(), clamp(k, 0.0, 1.0)) + (hash(uv * u.size) - 0.5) / 255.0; return over(T(uv), c, p_opacity());`),
+  grid: one(`let v = rot(rel(uv, p_center()), -p_angle()); let q = abs(fract(v / p_size() + 0.5) - 0.5) * p_size(); let px = 1.0 / u.size.y;
+    let d = p_width() * 0.5 - min(q.x, q.y); return over(T(uv), p_color(), clamp(d / px + 0.5, 0.0, 1.0) * p_opacity());`),
+  fractal: one(`let p = rel(uv, vec2f(0.5)) / max(p_size(), 0.01) * 4.0 + u.seed; let t = u.time * p_speed() * 0.25;
+    // Два слоя плывут навстречу: рисунок кипит, а не едет.
+    let n = (fbm(p + vec2f(t, t * 0.6)) + fbm(p * 1.3 - vec2f(t * 0.8, t) + 19.0)) * 0.5;
+    return over(T(uv), mix(p_dark(), p_light(), clamp((n - 0.5) * (1.0 + p_contrast() * 1.5) + 0.5, 0.0, 1.0)), p_opacity());`),
+  particles: one(`var a = 0.0; let to = dir(p_angle()) * vec2f(1.0, -1.0);
+    for (var l = 0; l < 4; l++) {
+      let f = f32(l); let near = 1.0 - f * 0.2; let cell = max(p_size() * 5.0, 0.03) * (1.0 + f * 0.35);
+      let v = (rel(uv, vec2f(0.5)) - to * p_speed() * u.time * near) / cell + f * 17.3 + u.seed; let id = floor(v);
+      for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
+        let q = id + vec2f(f32(i), f32(j)); let h = hash2(q + f * 7.7); let g = hash2(q * 1.7 + 3.1);
+        if (g.x > p_count()) { continue; }
+        let sw = sin(u.time * (0.6 + h.x) + h.y * 6.28) * p_sway() * 0.3;
+        let at = q + 0.5 + (h - 0.5) * 0.6 + vec2f(to.y, -to.x) * sw;
+        let r = p_size() * 0.5 * near * (1.0 - p_spread() * g.y); let d = length(v - at) * cell; let edge = max(r * p_softness(), 0.7 / u.size.y);
+        let tw = 1.0 - p_twinkle() * (0.5 + 0.5 * sin(u.time * (2.0 + 5.0 * h.y) + h.x * 6.28));
+        a = max(a, (1.0 - smoothstep(r - edge, r + 0.7 / u.size.y, d)) * tw * near);
+      } }
+    }
+    return over(T(uv), p_color(), a * p_opacity());`),
+  timer: one(`let v = u.extra; var g = array<i32, 11>(); var n = 0; let f = i32(p_format());
+    if (f == 1) { n = put(&g, n, i32(v.x)); g[n] = 10; n++; } let m = select(i32(v.y), i32(v.x) * 60 + i32(v.y), f != 1);
+    if (m >= 100) { g[n] = min(9, m / 100); n++; } n = put(&g, n, m % 100); g[n] = 10; n++; n = put(&g, n, i32(v.z)); if (f == 2) { g[n] = 11; n++; g[n] = i32(v.w) / 10; n++; }
+    return board(uv, &g, n, p_position(), p_size(), p_color(), p_plate(), p_opacity());`),
+  timecode: one(`let v = u.extra; var g = array<i32, 11>(); var n = 0;
+    n = put(&g, n, i32(v.x)); g[n] = 10; n++; n = put(&g, n, i32(v.y)); g[n] = 10; n++; n = put(&g, n, i32(v.z)); g[n] = 10; n++; n = put(&g, n, i32(v.w));
+    return board(uv, &g, n, p_position(), p_size(), p_color(), p_plate(), p_opacity());`),
+  // T копит сумму прошлых кадров и вес, O всегда нынешний кадр.
+  denoise: [
+    { code: `let px = 1.0 / u.size; let c = O(uv); let a = A(uv);
+      // Сравниваем не точки, а пятна 3×3: зерно не должно выдавать себя за движение.
+      var d = vec3f(0.0); for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) { let o = vec2f(f32(i), f32(j)) * px * 1.5; d += enc3(O(uv + o).rgb) - enc3(A(uv + o).rgb); } }
+      let k = length(d / 9.0) / (0.012 + 0.05 * p_temporal()); let w = exp(-k * k) * p_temporal();
+      let was = select(T(uv), vec4f(0.0), u.y == 0.0); return was + vec4f(a.rgb * w, w);` },
+    { code: `let px = 1.0 / u.size; let o = O(uv); var c = o.rgb; if (u.y > 0.0) { let s = T(uv); c = (o.rgb + s.rgb) / (1.0 + s.w); }
+      if (p_spatial() <= 0.0) { return vec4f(c, o.a); }
+      let e0 = enc3(c); var sum = e0; var w = 1.0; let th = 0.015 + 0.2 * p_spatial();
+      for (var i = 0; i < 28; i++) { let r = sqrt((f32(i) + 0.5) / 28.0) * (1.5 + 3.5 * p_spatial()) * max(1.0, u.size.y / 1080.0); let at = uv + dir(f32(i) * 2.399963) * r * px;
+        let q0 = O(at); var q = q0.rgb; if (u.y > 0.0) { let s = T(at); q = (q0.rgb + s.rgb) / (1.0 + s.w); } let e = enc3(q); let d = length(e - e0) / th; let k = exp(-d * d); sum += e * k; w += k; }
+      return vec4f(lin3(mix(sum / w, enc3(o.rgb), p_detail() * 0.5)), o.a);` },
+  ],
+  deinterlace: one(`let n = max(u.extra.z, 2.0); let y = floor(uv.y * n); let at = vec2f(uv.x, (y + 0.5) / n); let c = T(at);
+    if (abs(y % 2.0 - p_field()) < 0.5) { return c; }
+    // Чужую строку собираем из соседних вдоль самого гладкого направления.
+    let s = vec2f(1.0 / u.size.x, 1.0 / n); var best = 1e9; var fill = c;
+    for (var i = -3; i <= 3; i++) { let o = vec2f(f32(i) * s.x, s.y); let a = T(at - o); let b = T(at + o); let d = length(enc3(a.rgb) - enc3(b.rgb)) + abs(f32(i)) * 0.004; if (d < best) { best = d; fill = (a + b) * 0.5; } }
+    let up = lum(enc3(T(at - vec2f(0.0, s.y)).rgb)); let dn = lum(enc3(T(at + vec2f(0.0, s.y)).rgb)); let me = lum(enc3(c.rgb));
+    // Гребёнка: строка торчит из обеих соседних в одну сторону. Там, где её нет, картинку не трогаем.
+    let comb = select(0.0, min(abs(me - up), abs(me - dn)), (me - up) * (me - dn) > 0.0);
+    return mix(c, fill, smoothstep(p_threshold() * 0.5, p_threshold() + 0.001, comb));`),
+  deband: one(`let c = S(uv); var sum = vec3f(0.0); var ok = 1.0; let th = (0.5 + 5.5 * p_strength()) / 255.0; let r = hash(uv * u.size + u.frame % 64.0); let a0 = hash(uv.yx * u.size + 7.0 + u.frame % 64.0) * 2.0 * PI;
+    for (var i = 0; i < 4; i++) { let o = off(dir(a0 + f32(i) * PI * 0.5) * p_radius() * (0.2 + 0.8 * r)); let q = S(uv + o).rgb; let d = abs(q - c.rgb); ok *= 1.0 - smoothstep(th * 0.8, th * 1.2, max(d.x, max(d.y, d.z))); sum += q; }
+    let g = (hash(uv * u.size + 31.0 + u.frame % 64.0) - 0.5) * p_grain() * 4.0 / 255.0; return hide(vec4f(clamp(mix(c.rgb, sum * 0.25, ok * clamp(p_strength() * 2.0, 0.0, 1.0)) + g, vec3f(0.0), vec3f(1.0)), c.a));`),
+  deflicker: [
+    { code: 'let was = select(T(uv), vec4f(0.0), u.y == 0.0); return was + vec4f(vec3f(row(aux, uv)), 1.0);' },
+    { code: `let c = O(uv); if (u.y == 0.0) { return c; } let now = row(orig, uv); let s = T(uv); let want = (s.r + now) / (s.a + 1.0);
+      return vec4f(c.rgb * mix(1.0, clamp((want + 0.0005) / (now + 0.0005), 0.6, 1.7), p_strength()), c.a);` },
+  ],
   lumaKey: one(`let c = T(uv); let k = lum(enc3(c.rgb / max(c.a, 0.00001))); var a = smoothstep(p_threshold() - p_softness() * 0.5, p_threshold() + p_softness() * 0.5 + 0.001, k); a = mix(a, 1.0 - a, p_invert()); if (p_matte() > 0.5) { return vec4f(lin3(vec3f(a)), 1.0); } return c * a;`),
 };
 const matrices = LOG_PROFILES.map((p) => { const m = gamutMatrix(LOG_GAMUT[p], 'rec709'); return `mat3x3f(${[0, 3, 6, 1, 4, 7, 2, 5, 8].map((i) => m[i]!.toFixed(9)).join(', ')})`; }).join(',\n  ');
@@ -323,6 +415,16 @@ fn decodeLog(v: f32, id: i32) -> f32 {
 /** Функции, нужные одному эффекту. */
 export const EXTRA: Partial<Record<EffectType, string>> = {
   // Корень вместо точной кривой sRGB: здесь нужна только похожесть цветов, а точек 225.
+  ...Object.fromEntries(['fill', 'gradient', 'grid', 'fractal', 'particles', 'timer', 'timecode'].map((k) => [k, `
+/** Цвет поверх картинки. Там, где клипа нет, становится видно сам цвет. */
+fn over(t: vec4f, c: vec3f, a: f32) -> vec4f { return vec4f(t.rgb * (1.0 - a) + lin3(c) * a, t.a * (1.0 - a) + a); }
+${k === 'timer' || k === 'timecode' ? BOARD : ''}`])),
+  deflicker: `/** Средняя яркость строки или всего кадра. Полосы от ламп идут поперёк, поэтому среднее берём вдоль строки. */
+fn row(t: texture_2d<f32>, uv: vec2f) -> f32 {
+  var s = 0.0;
+  for (var i = 0; i < 48; i++) { let k = (f32(i) + 0.5) / 48.0; let y = select(fract(k * 7.0 + 0.5 / 48.0), clamp(uv.y + (fract(f32(i) * 0.618034) - 0.5) * 0.03, 0.0, 1.0), p_bars() > 0.5); s += lum(textureSampleLevel(t, smp, vec2f(k, y), 0.0).rgb); }
+  return s / 48.0;
+}`,
   bilateral: 'fn soft(c: vec4f) -> vec3f { return sqrt(max(c.rgb, vec3f(0.0)) / max(c.a, 0.00001)); }',
   log: LOG,
   wheels: 'fn turn(p: vec2f) -> vec3f { let v = vec2f(p.x - 0.5, 0.5 - p.y) * 2.0; return vec3f(v.x, dot(v, vec2f(-0.5, 0.8660254)), dot(v, vec2f(-0.5, -0.8660254))); }',

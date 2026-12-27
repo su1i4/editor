@@ -1,13 +1,15 @@
-import { effectDef, frameDuration, tickToFrame, ticksToSeconds, valueAt, type Effect, type Lut, type Mask, type Rational, type Tick } from '@editor/schema';
+import { effectDef, frameDuration, invert, tickToFrame, ticksToSeconds, valueAt, type Effect, type Lut, type Mask, type Rational, type Tick } from '@editor/schema';
 import { VideoSample } from 'mediabunny';
 import { blendIndex, blendShader, KNOCKOUT } from './effects/blend';
+import { FlowMaker } from './effects/flow';
 import { Full, TexturePool, Uniforms, type Tex } from './effects/gpu';
 import { amountAt, EffectRunner, paramAt, type EffectContext } from './effects/runner';
-import { crossingAt, isAdjustment, matteId, shownFrom, sourceOfSpan, type Crossing, type Layer, type Look } from './scene';
+import { crossingAt, isAdjustment, matteId, shownFrom, sourceTickAt, sourceOfSpan, type Crossing, type Layer, type Look } from './scene';
 import { Scopes, type ScopeKind } from './scopes';
 import { artSize } from './text';
 import type { FontBook } from './text/fonts';
 import { ArtPainter, type Matrix } from './text/painter';
+import { steadyAt, steadyPlane } from './vision/steady';
 import { isPlain, LAYER_FLOATS, layerShader, outputShader, type ViewMode, type SourceKind } from './shaders';
 
 export type AdapterSummary = { vendor: string; architecture: string; description: string };
@@ -15,11 +17,14 @@ export type FrameScene = { width: number; height: number; fps: Rational };
 
 /** Прошлые кадры храним небольшими: они всегда размыты или полупрозрачны. */
 const HISTORY_WIDTH = 960;
+/** Шумоподавлению нужны все детали. */
+const FINE_WIDTH = 1920;
 const HISTORY_LIMIT = 30;
 type Past = { key: string; frames: Map<Tick, { texture: GPUTexture; view: GPUTextureView }> };
 
-/** Второй кадр клипа и его доля (CL-06). */
-export type Mixes = ReadonlyMap<string, { sample: VideoSample; weight: number }>;
+/** Второй кадр клипа и его доля (CL-06). flow: не смешивать, а дорисовать движение. */
+export type Mix = { sample: VideoSample; weight: number; flow?: boolean };
+export type Mixes = ReadonlyMap<string, Mix>;
 const NONE: Mixes = new Map();
 const setFix = (data: Float32Array, fix: number[] | undefined) => { if (fix) { data.set(fix, 20); data[32] = 1; } };
 
@@ -41,6 +46,7 @@ export class Renderer {
   private readonly pool: TexturePool;
   private readonly effects: EffectRunner;
   private readonly art: ArtPainter;
+  private readonly flow: FlowMaker;
   private readonly sampler: GPUSampler;
   private readonly layerPipelines = new Map<string, GPURenderPipeline>();
   private outputPipeline: GPURenderPipeline;
@@ -80,6 +86,7 @@ export class Renderer {
     this.effects = new EffectRunner(device, this.uniforms, this.pool, this.sampler);
 
     this.art = new ArtPainter(device, this.sampler);
+    this.flow = new FlowMaker(device, this.effects);
 
     this.outputPipeline = this.makeOutput({ p3: false, warn: false });
   }
@@ -108,6 +115,7 @@ export class Renderer {
     for (const l of fresh.map((l) => [ahead(l), l] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, l]) => l)) {
       this.warmed.add(l);
       if (l.art) this.art.warm();
+      if (l.smooth === 'flow') this.effects.warm({ flow: true });
       this.effects.warm({ effects: l.look?.effects.map((e) => e.type) ?? [], blend: true });
       for (const c of [l.cross?.in, l.cross?.out]) if (c) this.effects.warm({ transition: c.type });
     }
@@ -272,8 +280,8 @@ export class Renderer {
     return back.map((b) => tick - b * frameDuration(fps)).filter((t) => t >= shownFrom(layer) && !(have?.key === key && have.frames.has(t)));
   }
   /** Уменьшенная копия кадра в линейном свете. Живёт, пока её не удалят. */
-  private small(id: string, sample: VideoSample, fix?: number[]): { texture: GPUTexture; view: GPUTextureView } {
-    const w = Math.min(HISTORY_WIDTH, sample.displayWidth);
+  private small(id: string, sample: VideoSample, fix?: number[], width = HISTORY_WIDTH): { texture: GPUTexture; view: GPUTextureView } {
+    const w = Math.min(width, sample.displayWidth);
     const h = Math.max(1, Math.round((w * sample.displayHeight) / sample.displayWidth));
     const texture = this.device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     const view = texture.createView();
@@ -303,7 +311,7 @@ export class Renderer {
       this.past.set(layer.id, (p = { key, frames: new Map() }));
     }
     if (p.frames.has(tick)) return;
-    p.frames.set(tick, this.small(`${layer.id}/past`, sample, this.fixes[sourceOfSpan(layer)]));
+    p.frames.set(tick, this.small(`${layer.id}/past`, sample, this.fixes[sourceOfSpan(layer)], isFine(layer) ? FINE_WIDTH : HISTORY_WIDTH));
     if (p.frames.size > HISTORY_LIMIT) {
       // Выбрасываем самый далёкий от текущего: перемотать могли и назад.
       const far = [...p.frames.keys()].reduce((a, b) => (Math.abs(a - tick) >= Math.abs(b - tick) ? a : b));
@@ -324,6 +332,7 @@ export class Renderer {
    */
   renderFrame(scene: FrameScene, layers: readonly Layer[], samples: ReadonlyMap<string, VideoSample>, tick: Tick, mode: 'fit' | 'fill' = 'fit', mixes: Mixes = NONE): void {
     for (const id of [...this.past.keys()]) if (!layers.some((l) => l.id === id)) this.forget(id);
+    this.flow.forget(new Set(mixes.keys()));
     for (const l of layers) {
       const s = samples.get(l.id);
       if (s && historyOf(l, tick).length) this.keep(l, tick, s);
@@ -338,6 +347,7 @@ export class Renderer {
         this.device.queue.submit([encoder.finish()]);
         break;
       } catch (e) {
+        this.flow.forget();
         if (e instanceof Full) this.uniforms.grow();
         else if (this.path === 'external') this.path = 'texture'; // драйвер не отдаёт кадр без копии
         else throw e;
@@ -456,7 +466,7 @@ export class Renderer {
           else comp = this.blend(encoder, comp, pic, look!.blend, opacity);
           continue;
         }
-        const base = { encoder, t, seconds: ticksToSeconds(t), frame: tickToFrame(t, scene.fps), masks: look?.masks ?? [] };
+        const base = { encoder, t, seconds: ticksToSeconds(t), frame: tickToFrame(t, scene.fps), masks: look?.masks ?? [], tick, fps: scene.fps, source: ticksToSeconds(sourceTickAt(layer, tick) ?? 0), lines: 0 };
 
         if (isAdjustment(layer)) {
           if (!live.length) continue;
@@ -491,38 +501,50 @@ export class Renderer {
         const blend = look?.blend ?? 'normal';
 
         // Простой клип рисуется сразу в кадр, без лишних текстур.
-        if (!live.length && !cut.length && blend === 'normal' && !cross && !mix) {
+        if (!live.length && !cut.length && blend === 'normal' && !cross && !mix && !layer.steady) {
           place(comp, kind, image, g.place, { ...source, opacity }, true);
           continue;
         }
 
         // Клип в своих координатах: кадр, эффекты, маски.
         const px = zoom * 2 ** Math.min(2, Math.max(-1, Math.ceil(Math.log2(Math.max(g.scale, 0.001)) - 0.01)));
-        const k = Math.min(px, Math.max(zoom, sw / g.width), 4096 / g.width, 4096 / g.height);
+        // Строки файла должны лечь точка в точку, иначе чересстрочный кадр уже не разобрать.
+      const k = live.some((e) => e.type === 'deinterlace') ? sw / g.width : Math.min(px, Math.max(zoom, sw / g.width), 4096 / g.width, 4096 / g.height);
         const [cw, ch] = [Math.max(1, Math.round(g.width * k)), Math.max(1, Math.round(g.height * k))];
         let pic = this.pool.take(cw, ch);
-        {
-          const shot = (from: [SourceKind, GPUTextureView | GPUExternalTexture], share: number, load: boolean) => {
+        const shot = (to: Tex, from: [SourceKind, GPUTextureView | GPUExternalTexture], share: number, load: boolean) => {
           const u = this.uniforms.take(LAYER_FLOATS);
           setFix(u.data, source.fix);
           u.data.set([2, 0, 0, -2, -1, 1, source.rotation, share, ...source.color, ...source.crop, source.feather, source.aspect, 1 / source.sourceWidth, 1 / source.sourceHeight]);
-          const pass = encoder.beginRenderPass({ colorAttachments: [{ view: pic.view, loadOp: load ? 'load' : 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
+          const pass = encoder.beginRenderPass({ colorAttachments: [{ view: to.view, loadOp: load ? 'load' : 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
           this.drawQuad(pass, ...from, { buffer: this.uniforms.buffer, offset: u.offset, size: LAYER_FLOATS * 4 }, isPlain(u.data, cw, ch));
           pass.end();
-          };
-          shot([kind, image], 1, false);
-          if (mix && mix.weight > 0.004) {
-            const next = mix.sample.toVideoFrame();
-            frames.push(next);
-            shot(this.importFrame(`${layer.id}/next`, next), mix.weight, true);
-          }
+        };
+        shot(pic, [kind, image], 1, false);
+        if (mix && mix.weight > 0.004) {
+          const next = mix.sample.toVideoFrame();
+          frames.push(next);
+          const other = this.importFrame(`${layer.id}/next`, next);
+          if (mix.flow) {
+            const b = this.pool.take(cw, ch);
+            shot(b, other, 1, false);
+            pic = this.swap(pic, this.flow.between(encoder, layer.id, [sample.timestamp, mix.sample.timestamp, cw, ch].join(), pic, b, mix.weight));
+            this.pool.give(b);
+          } else shot(pic, other, mix.weight, true);
         }
         const past = this.past.get(layer.id);
-        const clip: EffectContext = { ...base, history: (b) => past?.frames.get(tick - b * frameDuration(scene.fps))?.view ?? null, inverse: EffectRunner.identity, clipAspect: g.width / g.height, matte: live.some((e) => e.type === 'removeBackground') ? silhouette(layer) : undefined };
+        const clip: EffectContext = { ...base, history: (b) => past?.frames.get(tick - b * frameDuration(scene.fps))?.view ?? null, inverse: EffectRunner.identity, clipAspect: g.width / g.height, lines: source.rotation % 2 ? frame.displayWidth : frame.displayHeight, matte: live.some((e) => e.type === 'removeBackground') ? silhouette(layer) : undefined };
         const inFrame = (e: Effect) => effectDef(e.type)!.space === 'frame';
         for (const e of live) if (!inFrame(e)) pic = this.effects.apply(e, pic, clip);
         if (cut.length) pic = this.swap(pic, this.effects.masked(pic, pic, cut, 1, true, clip));
 
+        if (layer.steady) {
+          // После масок: они нарисованы на исходном кадре и должны поехать вместе с ним.
+          const seconds = ticksToSeconds(sourceTickAt(layer, tick) ?? 0);
+          const { vx, vy } = steadyAt(layer.steady, seconds, !!mix?.flow);
+          const { rolling, aspect } = layer.steady;
+          pic = this.swap(pic, this.effects.steady(pic, invert(steadyPlane(layer.steady, seconds, !!mix?.flow)), [(vx / aspect) * rolling, vy * rolling], encoder));
+        }
         const after = live.filter(inFrame);
         const wrap = Math.max(0, ...live.filter((e) => e.type === 'chromaKey').map((e) => (paramAt(e, 'wrap', t) as number) * 0.01 * amountAt(e, t)));
         const done: LayerNumbers = { ...source, rotation: 0, color: [0, 1, 1, 0], crop: [0, 0, 0, 0], sourceWidth: cw, sourceHeight: ch, opacity: 1 };
@@ -689,6 +711,7 @@ export class Renderer {
     for (const m of this.maps.values()) m.texture.destroy();
     this.readback?.texture.destroy();
     this.readback?.buffer.destroy();
+    this.flow.destroy();
     this.effects.destroy();
     this.art.destroy();
     this.pool.destroy();
@@ -737,7 +760,8 @@ export function historyOf(layer: Layer, tick: Tick): number[] {
   const all = layer.look?.effects.flatMap((e) => (amountAt(e, t) > 0 ? (effectDef(e.type)?.history?.((n) => paramAt(e, n, t) as number) ?? []) : [])) ?? [];
   return all.length ? [...new Set(all)] : all;
 }
-const spanKey = (l: Layer) => [sourceOfSpan(l), l.start, l.sourceIn, l.speed, l.curve ? JSON.stringify(l.curve) : '', l.reverse, l.reverse ? l.duration : 0].join();
+const isFine = (l: Layer) => l.look?.effects.some((e) => effectDef(e.type)?.fine) ?? false;
+const spanKey = (l: Layer) => [isFine(l), sourceOfSpan(l), l.start, l.sourceIn, l.speed, l.curve ? JSON.stringify(l.curve) : '', l.reverse, l.reverse ? l.duration : 0].join();
 
 /** Размер клипа и его место в кадре, всё в точках секвенции (CL-01, CL-02). */
 export function geometry(layer: Layer, t: Tick, scene: { width: number; height: number }, sw: number, sh: number, exact?: { width: number; height: number }) {

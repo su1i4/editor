@@ -1,9 +1,9 @@
 'use client';
 
-import { defaultGraphic, defaultShape, solid, type PathNode } from '@editor/schema';
+import { defaultGraphic, defaultShape, invert, solid, through, type PathNode } from '@editor/schema';
 import { addMask } from '@editor/timeline';
 import { useEffect, useRef, useState } from 'react';
-import { placeOf, toClip, useEditor, useEditorState, useSequence } from '@/features/editor';
+import { placeOf, steadyNow, toClip as inClip, useEditor, useEditorState, useSequence } from '@/features/editor';
 
 type P = { x: number; y: number };
 
@@ -36,6 +36,8 @@ function Sheet() {
       const item = s.sequence.items[target.itemId];
       if (!item || nodes.length < 3) return s.inform('penShort');
       const { place } = placeOf(s, item, Math.min(item.duration - s.step, Math.max(0, s.frame - item.start)));
+      const calm = steadyNow(s, item, Math.min(item.duration - s.step, Math.max(0, s.frame - item.start)));
+      const toClip = (c: typeof place, p: P): P => { const q = inClip(c, p); return calm ? through(invert(calm), q.x, q.y) : q; };
       const side = (n: PathNode, h: P | undefined) => { if (!h) return undefined; const [a, b] = [toClip(place, n), toClip(place, { x: n.x + h.x, y: n.y + h.y })]; return { x: b.x - a.x, y: b.y - a.y }; };
       const own = nodes.map((n) => { const [a, b] = [side(n, n.in), side(n, n.out)]; return { ...toClip(place, n), ...(a ? { in: a } : {}), ...(b ? { out: b } : {}) }; });
       if (s.run(addMask, { itemId: item.id, effectId: target.effectId, kind: 'path', nodes: own })) s.ui.setState({ mask: s.sequence.items[item.id]!.masks.at(-1)!.id });

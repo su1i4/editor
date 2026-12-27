@@ -2,11 +2,12 @@ import type { VisionError, VisionEvent, VisionRequest } from './protocol';
 
 export * from './protocol';
 export { thin } from './keys';
+export { steadyPath, steadyPlane } from './steady';
 
 export class VisionProblem extends Error {
   constructor(readonly code: VisionError, message: string) { super(message); this.name = 'VisionProblem'; }
 }
-type Result<T extends VisionRequest['type']> = Extract<VisionEvent, { type: { track: 'tracked'; points: 'pointed'; faces: 'faces'; person: 'person' }[T] }>;
+type Result<T extends VisionRequest['type']> = Extract<VisionEvent, { type: { track: 'tracked'; points: 'pointed'; camera: 'camera'; faces: 'faces'; person: 'person' }[T] }>;
 
 /** Разбор ролика в отдельном потоке: интерфейс не ждёт. Поток умирает вместе с задачей и отдаёт память. */
 export function runVision<R extends VisionRequest>(request: R, on: { progress?: (done: number, total: number) => void; step?: (e: Extract<VisionEvent, { type: 'step' }>) => void } = {}, signal?: AbortSignal): Promise<Result<R['type']>> {

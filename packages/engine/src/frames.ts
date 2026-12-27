@@ -1,7 +1,7 @@
 import type { VideoSample } from 'mediabunny';
 import { frameDuration, ticksToSeconds, type Rational, type Tick, frameToTick } from '@editor/schema';
 import type { Luts, SourceSpec } from './protocol';
-import { Renderer } from './renderer';
+import { Renderer, type Mix } from './renderer';
 import { hasSource, LayerIndex, shownTo, smoothAt, sourceOfSpan, sourceTickAt, type Layer, type Scene } from './scene';
 import { bookFor, missingFonts, type FontBytes } from './text';
 import { openSource, release, type FrameSource } from './source';
@@ -97,7 +97,7 @@ export class FramePipeline {
     }
 
     const samples = new Map<string, VideoSample>();
-    const mixes = new Map<string, { sample: VideoSample; weight: number }>();
+    const mixes = new Map<string, Mix>();
     try {
       for (const id of this.renderer.missingMaps(active, tick)) {
         const s = await (await this.sourceOf(id)).frameAt(0);
@@ -127,7 +127,7 @@ export class FramePipeline {
         const source = await this.sourceOf(sourceOfSpan(l), l.name);
         const how = smoothAt(l, tick, frameDuration(plan.scene.fps), source.step);
         const first = samples.get(l.id);
-        if (how && first) mixes.set(l.id, { sample: next, weight: how.weight ?? source.phase(first, ticksToSeconds(sourceTickAt(l, tick)!)) });
+        if (how && first) mixes.set(l.id, { sample: next, flow: how.flow, weight: how.weight ?? source.phase(first, ticksToSeconds(sourceTickAt(l, tick)!)) });
         else release(next);
       }));
       this.renderer.renderFrame(plan.scene, active, samples, tick, plan.fit, mixes);

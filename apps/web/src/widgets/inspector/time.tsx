@@ -44,8 +44,8 @@ export function TimeFields({ item, readOnly }: { item: Item; readOnly: boolean }
       {check(t('reverse'), item.time.reverse, (v) => s.run(setTime, { ids, reverse: v }))}
       {check(t('keepPitch'), item.time.keepPitch ?? true, (v) => s.run(setTime, { ids, keepPitch: v }))}
       <label className={ROW}><span /><span className="text-muted">{t('between')}</span>
-        <select aria-label={t('between')} value={item.time.interpolation === 'flow' ? 'blend' : item.time.interpolation} disabled={readOnly || frozen} onChange={(e) => s.run(setTime, { ids, interpolation: e.target.value as 'blend' })} className="h-7 justify-self-start rounded bg-raised px-1">
-          {(['nearest', 'blend'] as const).map((k) => <option key={k} value={k}>{t(`betweens.${k}`)}</option>)}
+        <select aria-label={t('between')} value={item.time.interpolation} disabled={readOnly || frozen} onChange={(e) => s.run(setTime, { ids, interpolation: e.target.value as 'blend' })} className="h-7 justify-self-start rounded bg-raised px-1">
+          {(['nearest', 'blend', 'flow'] as const).map((k) => <option key={k} value={k}>{t(`betweens.${k}`)}</option>)}
         </select>
       </label>
     </>

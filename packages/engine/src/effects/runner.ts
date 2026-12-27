@@ -1,8 +1,9 @@
-import { effectDef, transitionDef, valueAt, type Animatable, type Effect, type EffectType, type Lut, type Mask, type Tick } from '@editor/schema';
+import { effectDef, formatTimecode, secondsToTicks, transitionDef, valueAt, type Animatable, type Effect, type EffectType, type Lut, type Mask, type Rational, type Tick } from '@editor/schema';
 import { EXTRA, SHADERS } from './catalog';
 import { HEAD, packParams, paramFunctions, type Pass } from './common';
 import { TexturePool, Uniforms, type Tex } from './gpu';
 import { TRANSITION_HEAD, TRANSITION_SHADERS } from './transitions';
+import { flowShaders } from './flow';
 import { blendShader } from './blend';
 import { flatten, MASK_FLOATS, maskShader, packMasks, PATH_POINTS, pathRows } from './masks';
 
@@ -21,6 +22,12 @@ export type EffectContext = {
   clipAspect: number;
   /** Силуэт человека для удаления фона. Нет: ещё не посчитан или не загрузился. */
   matte?: GPUTextureView | undefined;
+  /** Тик секвенции, частота кадров и секунда исходника: для часов на картинке. */
+  tick: Tick;
+  fps: Rational;
+  source: number;
+  /** Сколько строк в самом файле. Нужно деинтерлейсу. */
+  lines: number;
 };
 
 const FLOATS = 52;
@@ -32,6 +39,19 @@ export const paramAt = (e: Effect, name: string, t: Tick): unknown => {
   return a ? valueAt(a, t) : effectDef(e.type)?.params[name]?.value;
 };
 export const amountAt = (e: Effect, t: Tick): number => (e.amount ? Math.min(1, Math.max(0, valueAt(e.amount, t))) : 1);
+
+/** Часы, минуты, секунды и кадры или сотые. */
+function clockOf(e: Effect, c: EffectContext): number[] {
+  if (e.type === 'timecode') {
+    const from = paramAt(e, 'clock', c.t);
+    return formatTimecode(from === 'clip' ? c.t : from === 'source' ? secondsToTicks(c.source) : c.tick, c.fps).split(':').map(Number);
+  }
+  const start = paramAt(e, 'begin', c.t) as number;
+  const s = Math.max(0, paramAt(e, 'mode', c.t) === 'countdown' ? start - c.seconds : start + c.seconds) + 1e-6;
+  // Обратный отсчёт показывает ноль только в самом конце.
+  const shown = paramAt(e, 'mode', c.t) === 'countdown' && paramAt(e, 'format', c.t) !== 'tenths' ? Math.ceil(s - 1e-3) : s;
+  return [Math.floor(shown / 3600), Math.floor(shown / 60) % 60, Math.floor(shown) % 60, Math.floor(shown * 100) % 100];
+}
 
 type TransitionKey = keyof typeof TRANSITION_SHADERS;
 /** Переход из новой версии редактора рисуем обычным растворением. */
@@ -167,18 +187,19 @@ export class EffectRunner {
    * Собирает шейдеры заранее, в фоне. Сборка занимает десятки миллисекунд, и если начать её
    * на первом кадре эффекта или перехода, воспроизведение в этом месте запнётся.
    */
-  warm(o: { effects?: readonly string[]; transition?: string; blend?: boolean }): void {
+  warm(o: { effects?: readonly string[]; transition?: string; blend?: boolean; flow?: boolean }): void {
     const want = (key: string, code: () => string) => { if (!this.pipelines.has(key) && !this.building.has(key)) this.wanted.set(key, code); };
     for (const type of (o.effects ?? []) as EffectType[]) {
       const def = effectDef(type);
       if (!def || !Object.hasOwn(SHADERS, type)) continue;
-      (def.history ? SHADERS[type].slice(0, 1) : SHADERS[type]).forEach((pass, i) => want(...EffectRunner.effectShader(type, i, pass)));
+      SHADERS[type].forEach((pass, i) => want(...EffectRunner.effectShader(type, i, pass)));
       if (type === 'chromaKey') for (const key of Object.keys(WRAP) as (keyof typeof WRAP)[]) want(...wrapShader(key));
     }
     if (o.transition) {
       const type = known(o.transition);
       TRANSITION_SHADERS[type].forEach((_, i) => want(...transitionShader(type, i)));
     }
+    if (o.flow) flowShaders(want);
     if (o.blend) { want('blend', () => blendShader); want('mask', () => maskShader); }
     this.buildNext();
   }
@@ -218,15 +239,20 @@ export class EffectRunner {
     if (!def || amount <= 0) return input;
     const number = (name: string) => paramAt(e, name, c.t) as number;
     let passes = SHADERS[type];
-    if (def.history) passes = def.history(number).map((back, i) => ({ ...passes[0]!, aux: { back }, x: i + 1 }));
+    // Первый проход повторяется на каждый прошлый кадр, остальные идут после них по одному разу.
+    const backs = def.history?.(number).length ?? 0;
+    if (def.history) passes = [...def.history(number).map((back, i) => ({ ...passes[0]!, aux: { back }, x: i + 1 })), ...passes.slice(1)];
 
     if (passes.some((p) => p.aux === 'matte') && !c.matte) return input;
 
     let current = input;
+    /** Сколько прошлых кадров нашлось. */
+    let used = 0;
     passes.forEach((pass, i) => {
+      const n = def.history ? (i < backs ? 0 : i - backs + 1) : i;
       let aux: GPUTextureView | undefined;
-      let extra = [0, 1, 0, 0];
-      let [x, y] = [pass.x ?? 0, 0];
+      let extra = def.clock ? clockOf(e, c) : [0, 1, c.lines, 0];
+      let [x, y] = [pass.x ?? 0, used];
       if (pass.aux === 'curve') aux = this.curveView(e, c.t);
       else if (pass.aux === 'hsl') aux = this.hslView(e, c.t);
       else if (pass.aux === 'matte') aux = c.matte;
@@ -241,12 +267,13 @@ export class EffectRunner {
         const past = c.history(pass.aux.back);
         if (!past) return;
         aux = past;
+        used++;
       }
       const u = this.uniforms.take(FLOATS);
-      u.data.set([input.width, input.height, c.seconds, c.frame, e.seed % 1000, def.history ? 0 : i, x, y, ...extra]);
+      u.data.set([input.width, input.height, c.seconds, c.frame, e.seed % 1000, n, x, y, ...extra]);
       packParams(def, (n) => paramAt(e, n, c.t), u.data, 12);
       const out = this.pool.take(input.width, input.height);
-      this.draw(c.encoder, this.effectPipeline(type, def.history ? 0 : i, pass), out, u, current.view, input.view, aux);
+      this.draw(c.encoder, this.effectPipeline(type, n, pass), out, u, current.view, input.view, aux);
       if (current !== input) this.pool.give(current);
       current = out;
     });
@@ -285,6 +312,24 @@ export class EffectRunner {
     packMasks(u.data, { width: src.width, height: src.height, amount, masks, t: c.t, inverse: c.inverse, clipAspect: c.clipAspect, cut });
     const out = this.pool.take(src.width, src.height);
     this.draw(c.encoder, this.pipeline('mask', () => maskShader), out, u, src.view, orig.view, this.pathView(masks, c.t));
+    return out;
+  }
+  /** Стабилизация: m переводит точку экрана в точку исходного кадра, roll: на сколько сдвинуты строки от первой до последней. */
+  steady(pic: Tex, m: readonly number[], roll: readonly [number, number], encoder: GPUCommandEncoder): Tex {
+    const u = this.uniforms.take(FLOATS);
+    u.data.set([pic.width, pic.height]);
+    u.data.set([m[0]!, m[1]!, m[2]!, 0, m[3]!, m[4]!, m[5]!, 0, ...roll], 12);
+    const out = this.pool.take(pic.width, pic.height);
+    // Кубическая выборка: обычная после сдвига на полточки мылит, и мыло мигает от кадра к кадру.
+    this.draw(encoder, this.pipeline('steady', () => `${HEAD}\n@fragment fn fs(v: VOut) -> @location(0) vec4f {
+      let p = vec3f(v.uv, 1.0); var q = vec2f(dot(u.p[0].xyz, p), dot(u.p[1].xyz, p)); q += u.p[2].xy * (q.y - 0.5);
+      let s = q * u.size; let c = floor(s - 0.5) + 0.5; let f = s - c;
+      let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f);
+      let w12 = w1 + w2; let a = (c - 1.0) / u.size; let b = (c + w2 / w12) / u.size; let d = (c + 2.0) / u.size;
+      var o = T(vec2f(b.x, a.y)) * w12.x * w0.y + T(vec2f(a.x, b.y)) * w0.x * w12.y + T(b) * w12.x * w12.y + T(vec2f(d.x, b.y)) * w3.x * w12.y + T(vec2f(b.x, d.y)) * w12.x * w3.y;
+      let k = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+      let e = min(q, 1.0 - q) * u.size + 0.5; return max(o / k, vec4f(0.0)) * clamp(min(e.x, e.y), 0.0, 1.0);
+    }`), out, u, pic.view);
     return out;
   }
   /** Форму картинке задаёт другая дорожка: её прозрачность или яркость (CL-09). */

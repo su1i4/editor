@@ -25,9 +25,9 @@ test('каждый эффект рисуется, меняет картинку 
   assert.ok(mean(plain, Buffer.from(pic.data, 'base64')) < 0.6, 'без эффектов картинка та же');
   const person = picture(W, H, (x, y) => { const v = Math.hypot(x - W / 2, y - H / 2) < 90 ? 255 : 0; return [v, v, v]; });
   // У этих начальные значения ничего не меняют.
-  const neutral = new Set<EffectType>(['basic', 'curves', 'lut', 'cornerPin']);
+  const neutral = new Set<EffectType>(['basic', 'curves', 'lut', 'cornerPin', 'deinterlace']);
   const outside = new Set<EffectType>(['shadow', 'stroke', 'reflection', 'round']);
-  const params: Partial<Record<EffectType, object>> = { replaceColor: { from: '#5080b0' }, keepColor: { color: '#14aa46' }, displace: { speed: 2 },
+  const params: Partial<Record<EffectType, object>> = { replaceColor: { from: '#5080b0' }, keepColor: { color: '#14aa46' }, displace: { speed: 2 }, timer: { format: 'tenths' },
     // Сами по себе эти трое картинку не меняют: крутим им по ручке.
     wheels: { midsLevel: 30 }, hslCurves: { satSat: [{ x: 0, y: 0.8 }, { x: 1, y: 0.8 }] }, secondary: { hueWidth: 360, satLow: 0, exposure: 1 } };
   const problems: string[] = [];
@@ -58,7 +58,7 @@ test('каждый эффект рисуется, меняет картинку 
 test('эффект выглядит одинаково в разном разрешении', { timeout: 120_000 }, async () => {
   const pic = scenePicture(960, 540);
   // Зерно, тонкие линии и случайный рисунок по точкам от размера зависят по своей природе.
-  const skip = new Set<EffectType>(['lut', 'removeBackground', 'sharpen', 'zoomBlur', 'rays', 'lens', 'halftone', 'crt', 'edges', 'emboss', 'sketch', 'dust', 'vhs', 'glitch', 'mosaic', 'grain', 'motionBlur', 'echo', 'trail', 'afterimage']);
+  const skip = new Set<EffectType>(['lut', 'removeBackground', 'particles', 'denoise', 'deinterlace', 'deband', 'deflicker', 'sharpen', 'zoomBlur', 'rays', 'lens', 'halftone', 'crt', 'edges', 'emboss', 'sketch', 'dust', 'vhs', 'glitch', 'mosaic', 'grain', 'motionBlur', 'echo', 'trail', 'afterimage']);
   const small = new Map<EffectType, Buffer>();
   const problems: string[] = [];
   for (const type of EFFECT_TYPES) if (!skip.has(type)) small.set(type, await draw([{ look: { effects: [effect(type)] }, picture: pic }]));

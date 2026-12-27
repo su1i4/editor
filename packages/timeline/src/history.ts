@@ -4,6 +4,7 @@ import type { ProjectDoc } from '@editor/schema';
 export type Change = { path: string[]; before: unknown; after: unknown };
 
 const MAPS = ['bins', 'mediaRefs', 'styles'] as const;
+const LATE = ['stills', 'analyses'] as const;
 const SEQUENCE_MAPS = ['tracks', 'items', 'transitions', 'markers'] as const;
 
 type Rec = Record<string, unknown>;
@@ -19,9 +20,12 @@ export function diff(a: ProjectDoc, b: ProjectDoc): Change[] {
   const out: Change[] = [];
   if (a.sequenceOrder !== b.sequenceOrder) out.push({ path: ['sequenceOrder'], before: a.sequenceOrder, after: b.sequenceOrder });
   for (const m of MAPS) diffMap(a[m], b[m], [m], out);
-  // Галереи в старых проектах нет: появилась или пропала она целиком.
-  if (a.stills && b.stills) diffMap(a.stills, b.stills, ['stills'], out);
-  else if (a.stills !== b.stills) out.push({ path: ['stills'], before: a.stills, after: b.stills });
+  // В старых проектах этих разделов нет: раздел появился или пропал целиком.
+  for (const m of LATE) {
+    const [x, y] = [a[m], b[m]];
+    if (x && y) diffMap(x, y, [m], out);
+    else if (x !== y) out.push({ path: [m], before: x, after: y });
+  }
   if (a.sequences === b.sequences) return out;
   for (const id of new Set([...Object.keys(a.sequences), ...Object.keys(b.sequences)])) {
     const x = a.sequences[id];

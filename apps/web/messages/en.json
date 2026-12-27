@@ -593,7 +593,8 @@
       "putTracker": "Tracking points",
       "removeTracker": "Remove points",
       "pinCorners": "Corner pin",
-      "setMatte": "Shape from track"
+      "setMatte": "Shape from track",
+      "setStabilize": "Stabilization"
     },
     "close": "Close",
     "adjustment": "Adjustment layer",
@@ -979,7 +980,19 @@
       "dlog": "DJI D-Log",
       "logc3": "ARRI LogC3",
       "logc4": "ARRI LogC4",
-      "applelog": "Apple Log"
+      "applelog": "Apple Log",
+      "linear": "Linear",
+      "radial": "Radial",
+      "count": "Count up",
+      "countdown": "Count down",
+      "ms": "Minutes and seconds",
+      "hms": "With hours",
+      "tenths": "With tenths",
+      "sequence": "Sequence",
+      "clip": "Clip",
+      "source": "Source",
+      "top": "Top",
+      "bottom": "Bottom"
     },
     "groups": {
       "all": "All",
@@ -997,7 +1010,9 @@
       "motion": "Motion",
       "key": "Keying",
       "transitions": "Transitions",
-      "sound": "Sound"
+      "sound": "Sound",
+      "generate": "Generate",
+      "repair": "Repair"
     },
     "effects": {
       "basic": "Basic correction",
@@ -1092,7 +1107,18 @@
       "wheels": "Color wheels",
       "hslCurves": "HSL curves",
       "secondary": "Secondary correction",
-      "removeBackground": "Remove background"
+      "removeBackground": "Remove background",
+      "fill": "Fill",
+      "gradient": "Gradient",
+      "grid": "Grid",
+      "fractal": "Noise",
+      "particles": "Particles",
+      "timer": "Timer",
+      "timecode": "Timecode",
+      "denoise": "Denoise",
+      "deinterlace": "Deinterlace",
+      "deband": "Deband",
+      "deflicker": "Deflicker"
     },
     "params": {
       "temperature": "Temperature",
@@ -1119,7 +1145,7 @@
       "middle": "Middle",
       "light": "Light",
       "color": "Color",
-      "from": "Matte start",
+      "from": "From",
       "to": "To",
       "tolerance": "Tolerance",
       "radius": "Radius",
@@ -1164,7 +1190,7 @@
       "clean": "Clean matte",
       "spill": "Spill removal",
       "wrap": "Light wrap",
-      "matte": "Matte",
+      "matte": "Show matte",
       "invert": "Invert",
       "side": "Direction",
       "turn": "Turn",
@@ -1227,7 +1253,22 @@
       "lumaSoft": "Luma softness",
       "hueShift": "Hue shift",
       "shift": "Edge shift",
-      "show": "Show matte"
+      "show": "Show matte",
+      "start": "Start",
+      "end": "End",
+      "spread": "Size variation",
+      "sway": "Sway",
+      "twinkle": "Twinkle",
+      "clock": "Which time",
+      "format": "Format",
+      "plate": "Backing",
+      "temporal": "Temporal",
+      "spatial": "Spatial",
+      "detail": "Keep detail",
+      "field": "Field order",
+      "grain": "Grain",
+      "bars": "Rolling bars",
+      "begin": "From second"
     },
     "blends": {
       "normal": "Normal",
@@ -1341,7 +1382,8 @@
     "between": "In between",
     "betweens": {
       "nearest": "Repeat frames",
-      "blend": "Blend frames"
+      "blend": "Blend frames",
+      "flow": "Draw in between (optical flow)"
     },
     "colorTag": "Color tag",
     "tagFromFile": "From file: {name}",
@@ -1499,8 +1541,37 @@
       "faces": "Finding faces",
       "person": "Finding the person",
       "frames": "{done} of {total}",
-      "stop": "Stop"
-    }
+      "stop": "Stop",
+      "camera": "Analysing camera motion"
+    },
+    "loads": {
+      "light": "Light",
+      "medium": "Medium",
+      "heavy": "Heavy"
+    },
+    "loadTitle": "{level}: {ms} ms per frame on this device",
+    "stabilize": "Stabilization",
+    "steady": {
+      "mode": "Hold",
+      "strength": "Smoothness",
+      "edges": "Frame edges",
+      "crop": "Zoom limit",
+      "rolling": "Rolling shutter"
+    },
+    "steadyHint": {
+      "strength": "Higher is smoother and zooms in more",
+      "crop": "How far it may zoom to hide the edges. If too low, stabilization weakens in places.",
+      "rolling": "For handheld phone footage where verticals lean and wobble"
+    },
+    "steadies": {
+      "smooth": "Smoothly",
+      "tripod": "Like a tripod",
+      "zoom": "Hide",
+      "show": "Show"
+    },
+    "steadyGo": "Stabilize",
+    "steadyAgain": "Analyse again",
+    "steadyOff": "Remove"
   },
   "titles": {
     "text": "Text",

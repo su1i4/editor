@@ -1,6 +1,6 @@
-import { boxCorners, chain, FLAT, isSoundEffect, quadOf, ticksToSeconds, valueAt, type Effect, type Item, type Key, type Mask, type Plane, type Spot, type Tick, type Tracker, type TrackMode } from '@editor/schema';
-import { compileSequence, geometry, maskOutline, maskPlane, maskShape, runVision, sourceOfSpan, sourceTickAt, thin, VisionProblem, type FoundFace, type Shot, type SourceSpec, type VisionRequest } from '@editor/engine';
-import { editKeys, newEffect, pasteEffects, pinCorners, putTracker, setMaskTrack } from '@editor/timeline';
+import { boxCorners, chain, FLAT, isSoundEffect, quadOf, through, ticksToSeconds, valueAt, type Effect, type Item, type Key, type Mask, type Plane, type Spot, type Tick, type Tracker, type TrackMode } from '@editor/schema';
+import { compileSequence, geometry, maskOutline, maskPlane, maskShape, runVision, sourceOfSpan, sourceTickAt, steadyOf, steadyPlane, thin, VisionProblem, type FoundFace, type Shot, type SourceSpec, type VisionRequest } from '@editor/engine';
+import { editKeys, newEffect, pasteEffects, pinCorners, putTracker, setMaskTrack, setStabilize } from '@editor/timeline';
 import { clockwise, follow, unwrap } from './attach.mjs';
 import type { EditorSession, Vision } from './session';
 
@@ -22,6 +22,32 @@ export const toClip = (c: Place, p: Spot): Spot => {
   const [x, y] = [p.x - c.x, p.y - c.y];
   return { x: (c.by * x - c.bx * y) / det, y: (-c.ay * x + c.ax * y) / det };
 };
+
+/** Как стабилизация сдвинула кадр в этот момент, в долях клипа. null: её нет. */
+export function steadyNow(s: EditorSession, item: Item, t: Tick): Plane | null {
+  const a = item.stabilize && s.doc.document.analyses?.[item.stabilize.analysis];
+  if (!a) return null;
+  let kept = steadies.get(item);
+  if (!kept) steadies.set(item, (kept = steadyOf(item, a)));
+  const at = sourceTickAt({ id: item.id, start: 0, duration: item.duration, sourceIn: item.sourceIn, speed: item.time.curve.value, reverse: item.time.reverse, ...(item.time.curve.keys?.length ? { curve: item.time.curve } : {}) }, t);
+  return at === null ? null : steadyPlane(kept, ticksToSeconds(at));
+}
+const steadies = new WeakMap<Item, ReturnType<typeof steadyOf>>();
+
+/** CL-07. Разбирает движение камеры по видимой части клипа с запасом в секунду и включает стабилизацию. */
+export async function stabilize(s: EditorSession, itemId: string, options: Omit<NonNullable<Item['stabilize']>, 'analysis'>): Promise<void> {
+  const item = s.sequence.items[itemId]!;
+  const plan = shotsOf(s, item, 0, item.duration - s.step);
+  if (!plan || !item.mediaRefId) return s.inform('vision.NO_MEDIA');
+  const seconds = plan.shots.map((x) => x.seconds);
+  const limit = s.doc.document.mediaRefs[item.mediaRefId]?.duration;
+  const to = Math.min(limit === undefined ? Infinity : ticksToSeconds(limit), Math.max(...seconds) + 1);
+  const r = await analyse(s, { kind: 'camera', itemId }, { type: 'camera', source: plan.source, from: Math.max(0, Math.min(...seconds) - 1), to });
+  if (!r || !s.sequence.items[itemId]) return;
+  const id = crypto.randomUUID();
+  s.run(setStabilize, { itemId, stabilize: { ...options, analysis: id }, analysis: { id, mediaRefId: item.mediaRefId, from: r.from, step: r.step, aspect: r.aspect, data: r.data } });
+  s.seek(item.start);
+}
 
 /** Кадры клипа между двумя его моментами, в том числе в обратную сторону. */
 function shotsOf(s: EditorSession, item: Item, from: Tick, to: Tick): { source: SourceSpec; shots: Shot[] } | null {
@@ -147,7 +173,7 @@ export function attachClip(s: EditorSession, from: Item, tracker: Tracker, to: I
   if (last < first) { s.inform('vision.apart'); return false; }
   const here = s.frame >= first && s.frame <= last ? s.frame : first;
   const { width: W, height: H } = s.sequence;
-  const at = (tick: Tick) => { const { place } = placeOf(s, from, tick - from.start); return spotsAt(tracker, tick - from.start).map((p) => toFrame(place, p)); };
+  const at = (tick: Tick) => { const { place } = placeOf(s, from, tick - from.start); const steady = steadyNow(s, from, tick - from.start); return spotsAt(tracker, tick - from.start).map((p) => toFrame(place, steady ? through(steady, p.x, p.y) : p)); };
   const ticks: Tick[] = [];
   for (let t = first; t <= last; t += s.step) ticks.push(t);
   const start = at(here);
