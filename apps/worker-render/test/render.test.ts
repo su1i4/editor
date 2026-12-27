@@ -47,7 +47,7 @@ before(async () => {
   doc = createProjectDoc({ sequenceName: 's', preset: 'youtube1080', frameRate: '30' });
   for (const [id, hz, cr] of [['a', 440, 128], ['b', 880, 150]] as const) {
     const file = path.join(dir, `${id}.mp4`);
-    ff('-f', 'lavfi', '-i', `color=black:s=640x360:r=30:d=22,geq=lum='40+mod(N,20)*10':cb=128:cr=${cr}`, '-f', 'lavfi', '-i', `sine=f=${hz}:r=44100:d=22`,
+    ff('-f', 'lavfi', '-i', `color=black:s=640x360:r=30:d=22,geq=lum='40+mod(N,20)*10':cb=128:cr=${cr},format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, '-f', 'lavfi', '-i', `sine=f=${hz}:r=44100:d=22`,
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-c:a', 'aac', file);
     const assetId = uuid();
     await storage.uploadFile(`assets/${workspace}/${assetId}/original`, file, 'application/octet-stream');
