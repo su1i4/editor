@@ -1,0 +1,50 @@
+name: Замер движка
+# Только руками: минута macOS стоит дорого. Всё, что можно, делает Linux, на маке остаётся один замер.
+on:
+  workflow_dispatch:
+    inputs:
+      mode: { description: 'quick: все показатели. long: долгая игра, память и рассинхрон', type: choice, options: [quick, long], default: quick }
+      runs: { description: 'Сколько раз повторить (quick)', default: '3' }
+      minutes: { description: 'Сколько минут играть (long)', default: '5' }
+permissions: { contents: read }
+concurrency: { group: bench, cancel-in-progress: false }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@editor/timeline...
+      - run: node apps/worker-render/perf/build.mjs
+      - uses: actions/cache@v4
+        id: media
+        with: { path: media, key: "bench-media-${{ hashFiles('apps/worker-render/perf/fixtures.sh') }}" }
+      - if: steps.media.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg && bash apps/worker-render/perf/fixtures.sh media
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: apps/worker-render/dist/perf, retention-days: 1 }
+      - uses: actions/upload-artifact@v4
+        with: { name: media, path: media, retention-days: 1, compression-level: 0 }
+  mac:
+    needs: build
+    runs-on: macos-15
+    # Предохранитель: зависший замер не съест месячный запас.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: app }
+      - uses: actions/download-artifact@v4
+        with: { name: media, path: media }
+      - run: system_profiler SPDisplaysDataType SPHardwareDataType | grep -v "Serial\|UUID\|UDID"; sw_vers; node --version
+      - run: mkdir -p out && node app/run.mjs media out
+        env:
+          MODE: ${{ inputs.mode }}
+          RUNS: ${{ inputs.runs }}
+          MINUTES: ${{ inputs.minutes }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "report-${{ inputs.mode }}", path: out, retention-days: 30 }

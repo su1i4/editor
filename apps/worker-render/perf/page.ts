@@ -1,0 +1,164 @@
+import { compileSequence, Player, startExport, type PreviewStats, type SourceSpec } from '@editor/engine';
+import { defaultExport, resolveExport, type ProjectDoc } from '@editor/schema';
+import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input } from 'mediabunny';
+import { BLOCK, makeProject } from './project';
+
+/** Замер нынешнего плеера: тот же класс, те же воркеры и та же сборка сцены, что в редакторе. */
+const S = 240_000;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const pick = (xs: number[], p: number) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.max(0, Math.ceil(s.length * p) - 1)]! : NaN; };
+const files: Record<string, File> = {};
+let seed = 7;
+const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+async function sources(): Promise<Record<string, SourceSpec>> {
+  // Файлы читаются с диска кусками, как выбранные человеком: память браузера не засоряет замер.
+  const dir = await navigator.storage.getDirectory();
+  for (const n of ['cam1', 'cam2', 'hd', 'cam1.proxy', 'cam2.proxy', 'hd.proxy', 'hevc']) {
+    if (files[n]) continue;
+    const h = await dir.getFileHandle(`${n}.mp4`, { create: true });
+    await (await fetch(`/media/${n}.mp4`)).body!.pipeTo(await h.createWritable());
+    files[n] = await h.getFile();
+  }
+  return Object.fromEntries(['cam1', 'cam2', 'hd'].map((n) => [n, { original: files[n]!, proxy: files[`${n}.proxy`]! }]));
+}
+
+let player: Player;
+let failure = '';
+const open = async () => {
+  const specs = await sources();
+  if (!player) {
+    player = new Player(document.querySelector('canvas')!, false);
+    player.onFatal = (m) => { failure ||= m; };
+    await Promise.race([player.initialized, wait(30_000)]);
+    if (!player.info) throw new Error(failure || 'Плеер не запустился');
+    player.setFont('g:golostext/0', await (await fetch('/font.ttf')).arrayBuffer());
+    player.setSources(specs);
+    await player.mixer.unlock();
+  }
+  return specs;
+};
+const use = (doc: ProjectDoc) => { const scene = compileSequence(doc, doc.sequences[doc.sequenceOrder[0]!]!); player.setScene(scene); return scene; };
+const check = () => { if (failure) throw new Error(failure); };
+
+async function play(seconds: number) {
+  await player.seek(0, false);
+  const gpu: number[] = [];
+  const places: Record<string, number> = {};
+  let last: PreviewStats | null = null;
+  player.onStats = (s) => {
+    gpu.push(s.gpuMs);
+    // Начало воспроизведения обнуляет счётчики.
+    const was = last && last.expected <= s.expected ? last.dropped : { decoder: 0, gpu: 0, thread: 0 };
+    for (const k of ['decoder', 'gpu', 'thread'] as const) {
+      const d = s.dropped[k] - was[k];
+      if (d > 0) { const key = `${Math.floor(player.position() / S)}с ${k}`; places[key] = (places[key] ?? 0) + d; }
+    }
+    last = s;
+  };
+  await player.play(0);
+  const t0 = performance.now();
+  while (performance.now() - t0 < seconds * 1000 && player.playing) await wait(100);
+  await player.pause();
+  delete player.onStats;
+  check();
+  const s = player.lastStats!;
+  const lost = s.dropped.decoder + s.dropped.gpu + s.dropped.thread;
+  return { expected: s.expected, dropped: s.dropped, lostPercent: (100 * lost) / Math.max(1, s.expected), gpuMsMedian: pick(gpu, 0.5), gpuMsP95: pick(gpu, 0.95), driftMs: s.clockErrorMs, peakFrames: s.peakFrames, places };
+}
+
+/** Сколько кадров в секунду отдаёт сам декодер, без рисования, и согласен ли браузер отдать работу железу. */
+async function decoder(name: string) {
+  const input = new Input({ source: new BlobSource(files[name]!), formats: ALL_FORMATS });
+  try {
+    const track = (await input.getPrimaryVideoTrack())!;
+    const config = (await track.getDecoderConfig())!;
+    const [width, height] = [config.codedWidth!, config.codedHeight!];
+    const info = await navigator.mediaCapabilities.decodingInfo({ type: 'file', video: { contentType: `video/mp4; codecs="${config.codec}"`, width, height, bitrate: 45e6, framerate: 30 } });
+    const speed = async (hardwareAcceleration: HardwareAcceleration) => {
+      const c = { ...config, hardwareAcceleration };
+      if (!(await VideoDecoder.isConfigSupported(c).catch(() => ({ supported: false }))).supported) return null;
+      let [n, first, bad] = [0, 0, ''];
+      const d = new VideoDecoder({ output: (f) => { n++; first ||= performance.now(); f.close(); }, error: (e) => { bad = e.message; } });
+      d.configure(c);
+      const t0 = performance.now();
+      let fed = 0;
+      for await (const p of new EncodedPacketSink(track).packets()) {
+        if (bad || fed++ >= 120 || performance.now() - t0 > 15_000) break;
+        while (d.decodeQueueSize > 8 && !bad) await wait(1);
+        if (!bad) d.decode(p.toEncodedVideoChunk());
+      }
+      if (!bad) await d.flush().catch((e: unknown) => { bad = String(e); });
+      const fps = (n * 1000) / (performance.now() - t0);
+      if (d.state !== 'closed') d.close();
+      return bad ? { error: bad } : { fps, firstMs: first - t0 };
+    };
+    return { codec: config.codec, size: `${width}×${height}`, supported: info.supported, powerEfficient: info.powerEfficient, hardware: await speed('prefer-hardware'), software: await speed('prefer-software'), auto: await speed('no-preference') };
+  } finally {
+    input.dispose();
+  }
+}
+
+const bench = {
+  async info() {
+    await open();
+    const { ctx } = player.mixer.clock;
+    return { userAgent: navigator.userAgent, adapter: player.info!.adapter, path: player.info!.path, threads: navigator.hardwareConcurrency, isolated: crossOriginIsolated, screen: `${screen.width}×${screen.height}@${devicePixelRatio}`, audioLatencyMs: ((ctx as AudioContext).baseLatency + ((ctx as AudioContext).outputLatency || 0)) * 1000 };
+  },
+  /** Сколько раз в секунду браузер вообще зовёт рисовать: ниже 30 плеер ни при чём. */
+  async refresh() {
+    let n = 0;
+    const t0 = performance.now();
+    while (performance.now() - t0 < 1000) { await new Promise(requestAnimationFrame); n++; }
+    return n;
+  },
+  async decoders() {
+    await open();
+    return { h264_4k: await decoder('cam1'), h264_1080: await decoder('hd'), h264_proxy: await decoder('cam1.proxy'), hevc10_4k: await decoder('hevc') };
+  },
+  async playback(o: { kind: 'basic' | 'main'; proxy: boolean; seconds: number }) {
+    await open();
+    use(makeProject(o.kind));
+    player.setUseProxy(o.proxy);
+    return play(Math.min(o.seconds, BLOCK - 0.2));
+  },
+  async response(o: { starts: number; seeks: number }) {
+    await open();
+    seed = 7;
+    use(makeProject('main'));
+    const place = () => Math.floor(random() * BLOCK * 30 * 0.9) * 8000;
+    const seeks = async (count: number) => { const xs: number[] = []; for (let i = 0; i < count; i++) { const t = await player.seek(place(), false); if (t !== null) xs.push(t); } return { median: pick(xs, 0.5), p95: pick(xs, 0.95) }; };
+    player.setUseProxy(true);
+    const xs: number[] = [];
+    for (let i = 0; i < o.starts; i++) { const from = place(); await player.seek(from, false); xs.push(await player.play(from)); await wait(150); await player.pause(); }
+    const proxy = await seeks(o.seeks);
+    player.setUseProxy(false);
+    const original = await seeks(Math.ceil(o.seeks / 2));
+    player.setUseProxy(true);
+    check();
+    return { start: { median: pick(xs, 0.5), p95: pick(xs, 0.95) }, proxy, original };
+  },
+  async export(o: { seconds: number }) {
+    const specs = await open();
+    const scene = use(makeProject('main'));
+    // Отрезок с переходом внутри.
+    const from = Math.round(10 - o.seconds / 2) * S;
+    const t0 = performance.now();
+    const r = await startExport({ scene, sources: specs, from, to: from + o.seconds * S, settings: resolveExport(defaultExport({ format: 'h264' }), scene), forceCopy: false, allowProxy: false, fonts: { 'g:golostext/0': await (await fetch('/font.ttf')).arrayBuffer() }, fileName: `bench-${Date.now()}.mp4` }).done;
+    const seconds = (performance.now() - t0) / 1000;
+    // Готовый файл уходит в отчёт: по нему видно, что картинка настоящая, а не чёрная.
+    await fetch('/save/export.mp4', { method: 'POST', body: r.file });
+    return { speed: o.seconds / seconds, tenMinutes: 10 / (o.seconds / seconds), capture: r.capture, frames: r.frames, openFrames: r.openFrames, size: r.file.size };
+  },
+  /** Долгая игра. Состояние забирает запускающий код, он же меряет память процессов. */
+  async longStart(o: { seconds: number }) {
+    await open();
+    use(makeProject('main', Math.ceil(o.seconds / BLOCK) + 1));
+    player.setUseProxy(true);
+    await player.seek(0, false);
+    await player.play(0);
+  },
+  longState: () => ({ at: player.position() / S, playing: player.playing, stats: player.lastStats, failure }),
+  async leaks() { return player.flush(); },
+};
+Object.assign(globalThis, { bench });

@@ -11,7 +11,8 @@
     "build": "tsc -p tsconfig.json && pnpm run bundle",
     "dev": "pnpm run build && concurrently -k -r \"tsc -p tsconfig.json --watch --preserveWatchOutput\" \"pnpm run bundle --watch=forever\" \"node --env-file=../api/.env --watch dist/src/main.js\"",
     "start": "node dist/src/main.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p page/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p page/tsconfig.json && tsc -p perf/tsconfig.json",
+    "bench:build": "node perf/build.mjs",
     "test": "node --test --test-concurrency=1 dist/test/*.test.js"
   },
   "dependencies": {
