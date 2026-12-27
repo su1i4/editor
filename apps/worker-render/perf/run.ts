@@ -56,6 +56,23 @@ async function memory(browser: Browser): Promise<Record<string, number>> {
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Math.round(v)]));
 }
 
+/** Куча страницы и каждого воркера после уборки мусора, МБ. Растёт она, значит это утечка, а не мусор. */
+async function heaps(page: Page): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  const read = async (name: string, s: { send: (m: never) => Promise<unknown> }) => {
+    const send = s.send.bind(s) as (m: string) => Promise<{ usedSize: number; embedderHeapUsedSize?: number; backingStorageSize?: number }>;
+    await send('HeapProfiler.collectGarbage');
+    const h = await send('Runtime.getHeapUsage');
+    out[name] = Math.round(h.usedSize / 1e4) / 100;
+    if (h.backingStorageSize !== undefined) out[`${name} буферы`] = Math.round(h.backingStorageSize / 1e4) / 100;
+  };
+  const cdp = await page.createCDPSession();
+  await read('страница', cdp as never);
+  await cdp.detach();
+  for (const w of page.workers()) await read(path.basename(w.url()), w.client as never).catch(() => {});
+  return out;
+}
+
 async function gpuOf(browser: Browser) {
   const cdp = await browser.target().createCDPSession();
   const { gpu, modelName } = await cdp.send('SystemInfo.getInfo');
@@ -111,7 +128,9 @@ if (software && !CPU_OK) {
 }
 
 if (MODE === 'long') {
-  await part('Долгая игра', () => session(async (call, browser) => {
+  const heap: { at: number; heap: Record<string, number>; memory: Record<string, number> }[] = [];
+  report.heap = heap;
+  await part('Долгая игра', () => session(async (call, browser, page) => {
     const seconds = MINUTES * 60;
     long = { seconds, samples: [] };
     await call('longStart', { seconds });
@@ -126,6 +145,8 @@ if (MODE === 'long') {
       if (s.failure || !s.playing) throw new Error(s.failure || `Плеер остановился на ${s.at} с`);
       const d = s.stats.dropped;
       long.samples.push({ at: Math.round(s.at), expected: s.stats.expected, lost: d.decoder + d.gpu + d.thread, dropped: d, driftMs: s.stats.clockErrorMs, openFrames: s.stats.openFrames, memory: await memory(browser) });
+      // Мусор убираем только в начале и в конце: частая уборка спрятала бы настоящий рост.
+      if (long.samples.length === 6 || Date.now() - t0 > seconds * 1000 - 10_000) heap.push({ at: Math.round(s.at), heap: await heaps(page), memory: await memory(browser) });
     }
     clearInterval(witness);
     report.lags = lags;
@@ -210,8 +231,10 @@ function finish(stop = '') {
     const [a, z] = [long.samples[Math.min(5, long.samples.length - 1)]!, long.samples.at(-1)!];
     lines.push('## Долгая игра', '', `Играл ${Math.round(long.seconds / 60)} мин. Потеряно ${z.lost} из ${z.expected} (${n((100 * z.lost) / z.expected, 2)}%): декодер ${z.dropped.decoder}, видеокарта ${z.dropped.gpu}, поток ${z.dropped.thread}.`,
       `Самый большой уход картинки от звука: ${n(z.driftMs)} мс. Память с ${a.at}-й секунды: ${a.memory.total} → ${z.memory.total} МБ (${n((100 * (z.memory.total! - a.memory.total!)) / a.memory.total!)}%). Незакрытых кадров: ${report.leakedFrames}.`, '',
-      '| Секунда | Потеряно | Уход, мс | Память, МБ | Кадров открыто |', '|---|---|---|---|---|', ...long.samples.filter((_, i) => i % 3 === 0).map((s) => `| ${s.at} | ${s.lost} | ${n(s.driftMs)} | ${s.memory.total} | ${s.openFrames} |`), '');
+      '| Секунда | Потеряно | Уход, мс | Память, МБ | Страница и воркеры, МБ | Видеокарта, МБ | Кадров открыто |', '|---|---|---|---|---|---|---|', ...long.samples.filter((_, i, all) => i % Math.max(3, Math.ceil(all.length / 24)) === 0).map((s) => `| ${s.at} | ${s.lost} | ${n(s.driftMs)} | ${s.memory.total} | ${s.memory.renderer} | ${s.memory['gpu-process']} | ${s.openFrames} |`), '');
   }
+  const hs = report.heap as { at: number; heap: Record<string, number>; memory: Record<string, number> }[] | undefined;
+  if (hs?.length) lines.push('## Куча после уборки мусора, МБ', '', ...hs.map((h) => `- ${h.at} с: ${JSON.stringify(h.heap)}, процессы ${JSON.stringify(h.memory)}`), '');
   const ev = report.clockEvents as { at: number }[] | undefined;
   if (ev) lines.push('## Часы звука', '', `Событий: ${ev.length}`, '', ...ev.slice(0, 120).map((e) => `- \`${JSON.stringify(e)}\``), '');
   if (report.lags) { const l = report.lags as { at: number; lateMs: number }[]; lines.push(`Заминки всей машины (посторонний процесс опоздал больше чем на 15 мс): ${l.length}`, '', `\`${JSON.stringify(l.slice(0, 150).map((x) => [x.at, x.lateMs]))}\``, ''); }

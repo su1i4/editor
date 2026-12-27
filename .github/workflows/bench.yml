@@ -7,7 +7,7 @@ on:
     inputs:
       mode: { description: 'quick: все показатели. long: долгая игра, память и рассинхрон', type: choice, options: [quick, long], default: quick }
       runs: { description: 'Сколько раз повторить (quick)', default: '3' }
-      minutes: { description: 'Сколько минут играть (long)', default: '8' }
+      minutes: { description: 'Сколько минут играть (long)', default: '30' }
 permissions: { contents: read }
 concurrency: { group: bench, cancel-in-progress: false }
 jobs:
@@ -35,7 +35,7 @@ jobs:
     needs: build
     runs-on: macos-15
     # Предохранитель: зависший замер не съест месячный запас.
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/download-artifact@v4
         with: { name: app, path: app }
@@ -46,7 +46,7 @@ jobs:
         env:
           MODE: ${{ inputs.mode || (github.ref_name == 'bench/long' && 'long' || 'quick') }}
           RUNS: ${{ inputs.runs || '3' }}
-          MINUTES: ${{ inputs.minutes || '8' }}
+          MINUTES: ${{ inputs.minutes || '30' }}
       # Отчёт целиком есть в логе. Отправка файла однажды зависла на 11 минут, поэтому ждём её недолго.
       - if: always()
         timeout-minutes: 1

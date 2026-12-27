@@ -150,3 +150,15 @@ test('измерители: эталонный тон, пик между сэм�
   t.push([y, y]);
   assert.ok(Math.abs(t.peak - Math.SQRT1_2) < 1e-6 && Math.abs(t.truePeak - 1) < 0.03, `true peak ${t.truePeak}`);
 });
+
+test('измеритель громкости не растёт со временем', async () => {
+  const { LoudnessMeter } = await import('../src/loudness.ts');
+  const m = new LoudnessMeter();
+  const x = Float32Array.from({ length: 48_000 }, (_, i) => 0.1 * Math.sin((2 * Math.PI * 1000 * i) / 48_000));
+  for (let i = 0; i < 20; i++) m.push([x, x]);
+  const [size, level] = [m.steps.length, m.integrated];
+  for (let i = 0; i < 40; i++) m.push([x, x]);
+  assert.equal(m.steps.length, size);
+  assert.ok(Math.abs(m.integrated - level) < 0.02);
+  assert.ok(Math.abs(level + 20) < 0.2, `тон −20 дБ в двух каналах: ${level}`);
+});

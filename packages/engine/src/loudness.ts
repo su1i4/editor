@@ -14,11 +14,20 @@ const PHASES = [0, 1, 2, 3].map((p) => {
   const sum = h.reduce((a, b) => a + b, 0);
   return h.map((v) => v / sum);
 });
+/** Тише этого блоки не считаются, громче +30 LUFS не бывает. */
+const FLOOR = -70;
+const BINS = 10_000;
 const lufs = (p: number) => -0.691 + 10 * Math.log10(p);
 
 export class LoudnessMeter {
   private state = [0, 1].map(() => [0, 0, 0, 0]);
-  private steps: number[] = [];
+  /** Последние три секунды по 100 мс. */
+  private readonly steps: number[] = [];
+  /** Все громкие блоки по ступеням в 0,01 LU: память одна и та же через минуту и через сутки. */
+  private readonly bins = { count: new Float64Array(BINS), sum: new Float64Array(BINS) };
+  private readonly loud = { count: 0, sum: 0 };
+  private overall: number | null = null;
+  private stale = false;
   private sum = 0;
   private count = 0;
   private readonly past = [new Float64Array(12), new Float64Array(12)];
@@ -57,10 +66,24 @@ export class LoudnessMeter {
       }
       this.at = (this.at + 1) % 12;
       if (++this.count === STEP) {
-        this.steps.push(this.sum / STEP);
+        this.step(this.sum / STEP);
         this.sum = this.count = 0;
       }
     }
+  }
+  private step(power: number): void {
+    this.steps.push(power);
+    if (this.steps.length > 30) this.steps.shift();
+    if (this.steps.length < 4) return;
+    const p = this.steps.slice(-4).reduce((a, b) => a + b, 0) / 4;
+    const l = lufs(p);
+    if (!(l > FLOOR)) return;
+    const bin = Math.min(BINS - 1, Math.floor((l - FLOOR) * 100));
+    this.bins.count[bin]!++;
+    this.bins.sum[bin]! += p;
+    this.loud.count++;
+    this.loud.sum += p;
+    this.stale = true;
   }
   private recent(blocks: number): number | null {
     if (this.steps.length < Math.min(4, blocks)) return null;
@@ -75,13 +98,12 @@ export class LoudnessMeter {
 
   /** LUFS за весь ролик. null: тишина или короче 0.4 с. */
   get integrated(): number | null {
-    const blocks: number[] = [];
-    for (let i = 3; i < this.steps.length; i++) blocks.push((this.steps[i]! + this.steps[i - 1]! + this.steps[i - 2]! + this.steps[i - 3]!) / 4);
-    const mean = (l: number[]) => l.reduce((a, b) => a + b, 0) / l.length;
-    const loud = blocks.filter((p) => lufs(p) > -70);
-    if (!loud.length) return null;
-    const gate = lufs(mean(loud)) - 10;
-    return lufs(mean(loud.filter((p) => lufs(p) > gate)));
+    if (!this.stale) return this.overall;
+    this.stale = false;
+    const gate = lufs(this.loud.sum / this.loud.count) - 10;
+    let [count, sum] = [0, 0];
+    for (let b = Math.max(0, Math.round((gate - FLOOR) * 100)); b < BINS; b++) { count += this.bins.count[b]!; sum += this.bins.sum[b]!; }
+    return (this.overall = count ? lufs(sum / count) : null);
   }
   /** Пик в dBFS, с учётом значений между сэмплами. */
   get peakDb(): number {
