@@ -116,6 +116,8 @@ export function findBeats(x: Float32Array): { tempo: number; at: number[] } {
   const found: number[] = [];
   for (let k = end; k >= 0; k = from[k]!) found.push(k);
   found.reverse();
+  // У самого конца звук обрывается, и обрыв похож на удар.
+  while (found.length && found.at(-1)! * HOP > x.length - RATE * 0.08) found.pop();
   // По краям, где музыки ещё или уже нет, ударов не ставим.
   const near = (k: number) => Math.max(...[-3, -2, -1, 0, 1, 2, 3].map((d) => on[k + d] ?? 0));
   const typical = found.reduce((s, k) => s + near(k), 0) / Math.max(1, found.length);

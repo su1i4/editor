@@ -381,7 +381,11 @@
         "NO_MEDIA": "The clip's file cannot be opened",
         "NO_MODEL": "The recognition model did not load. Check the connection and try again.",
         "FAILED": "The computation failed. Try again."
-      }
+      },
+      "noSpeech": "No speech found near this music",
+      "noBeats": "No steady rhythm found",
+      "beatsFound": "Beats: {count}, tempo {tempo}",
+      "needBeats": "Find the beats first: select the music clip, type “Music”"
     },
     "mismatch": {
       "title": "Different lengths",
@@ -400,7 +404,8 @@
       "kinds": {
         "note": "Note",
         "task": "Task",
-        "chapter": "Chapter"
+        "chapter": "Chapter",
+        "beat": "Beat"
       },
       "colors": {
         "amber": "Amber",
@@ -594,7 +599,22 @@
       "removeTracker": "Remove points",
       "pinCorners": "Corner pin",
       "setMatte": "Shape from track",
-      "setStabilize": "Stabilization"
+      "setStabilize": "Stabilization",
+      "setStrip": "Mixer control",
+      "writeStrip": "Automation",
+      "setAutomation": "Automation mode",
+      "setStripEffects": "Mixer strip effects",
+      "addBus": "New submix",
+      "removeBus": "Remove submix",
+      "updateBus": "Submix",
+      "setRoute": "Strip output",
+      "setSend": "Send",
+      "setLayout": "Sequence channels",
+      "setRole": "Sound type",
+      "setRoleKnob": "Processing by type",
+      "duck": "Lower under speech",
+      "setBeats": "Music beats",
+      "layOnBeats": "Clips on beats"
     },
     "close": "Close",
     "adjustment": "Adjustment layer",
@@ -632,7 +652,12 @@
     "shift": "Offset, ms",
     "shiftHint": "If the voice lands late, raise it. If early, lower it",
     "takeName": "Recording",
-    "takeFolder": "Recordings"
+    "takeFolder": "Recordings",
+    "onBeats": {
+      "1": "Clips on beats, every",
+      "2": "Clips on beats, every 2nd",
+      "4": "Clips on beats, every 4th"
+    }
   },
   "export": {
     "title": "Export",
@@ -912,7 +937,8 @@
       "scopes": "Scopes",
       "titles": "Titles",
       "captions": "Captions",
-      "color": "Color"
+      "color": "Color",
+      "mixer": "Mixer"
     },
     "scopes": {
       "waveform": "Waveform",
@@ -1118,7 +1144,11 @@
       "denoise": "Denoise",
       "deinterlace": "Deinterlace",
       "deband": "Deband",
-      "deflicker": "Deflicker"
+      "deflicker": "Deflicker",
+      "multiband": "Multiband compressor",
+      "voiceClean": "Remove noise",
+      "dereverb": "Remove echo",
+      "enhance": "Enhance voice"
     },
     "params": {
       "temperature": "Temperature",
@@ -1268,7 +1298,24 @@
       "field": "Field order",
       "grain": "Grain",
       "bars": "Rolling bars",
-      "begin": "From second"
+      "begin": "From second",
+      "low": "Low split",
+      "high": "High split",
+      "lowThreshold": "Low: threshold",
+      "lowRatio": "Low: ratio",
+      "lowGain": "Low: gain",
+      "midThreshold": "Mid: threshold",
+      "midRatio": "Mid: ratio",
+      "midGain": "Mid: gain",
+      "highThreshold": "High: threshold",
+      "highRatio": "High: ratio",
+      "highGain": "High: gain",
+      "floor": "Maximum reduction",
+      "smooth": "Smoothness",
+      "tail": "Echo length",
+      "clarity": "Clarity",
+      "warmth": "Warmth",
+      "deess": "Soften sibilance"
     },
     "blends": {
       "normal": "Normal",
@@ -1408,7 +1455,8 @@
       "tone": "Tone",
       "dynamics": "Dynamics",
       "space": "Space",
-      "design": "Sound design"
+      "design": "Sound design",
+      "voice": "Voice"
     },
     "soundHint": "Select a clip on an audio track and double-click an effect",
     "sound": "Sound",
@@ -1571,7 +1619,36 @@
     },
     "steadyGo": "Stabilize",
     "steadyAgain": "Analyse again",
-    "steadyOff": "Remove"
+    "steadyOff": "Remove",
+    "role": "Sound type",
+    "roles": {
+      "none": "Not set",
+      "speech": "Speech",
+      "music": "Music",
+      "sfx": "Effect",
+      "ambience": "Ambience"
+    },
+    "knobs": {
+      "clean": "Less noise",
+      "dry": "Less echo",
+      "clear": "Clearer voice",
+      "even": "More even",
+      "wide": "Wider",
+      "punch": "Punchier",
+      "room": "Room",
+      "far": "Further away"
+    },
+    "duck": {
+      "depth": "Lower by",
+      "attack": "Fade down in",
+      "release": "Come back in",
+      "go": "Lower under speech"
+    },
+    "beats": {
+      "find": "Find beats",
+      "clear": "Remove beats"
+    },
+    "listening": "Listening"
   },
   "titles": {
     "text": "Text",
@@ -1878,5 +1955,62 @@
     "margin": "Edge margin",
     "captionHint": "Edit caption text and look on the Captions tab",
     "openCaptions": "Open captions"
+  },
+  "mixer": {
+    "layout": "Channels",
+    "stereo": "Stereo",
+    "addBus": "New submix",
+    "busName": "Submix {n}",
+    "master": "Master",
+    "rename": "Submix name",
+    "removeBus": "Delete",
+    "pan": "Pan",
+    "fader": "Fader",
+    "volume": "Volume",
+    "db": "dB",
+    "mute": "Mute",
+    "solo": "Solo",
+    "mode": "Automation",
+    "modes": {
+      "read": "Read",
+      "write": "Write",
+      "touch": "Touch",
+      "latch": "Latch"
+    },
+    "modeHints": {
+      "read": "Controls follow the recording",
+      "write": "Records everything while playing",
+      "touch": "Records while you hold the control",
+      "latch": "Records from first touch until stop"
+    },
+    "out": "Output",
+    "sendTo": "Send: {name}",
+    "addSend": "Add",
+    "removeSend": "Remove send: {name}",
+    "pre": "pre",
+    "preHint": "The send ignores the strip volume",
+    "wide": {
+      "depth": "To the rear",
+      "center": "To the centre",
+      "lfe": "To the subwoofer"
+    },
+    "automation": "Automation",
+    "rides": {
+      "gain": "Volume, points: {n}",
+      "pan": "Pan, points: {n}",
+      "depth": "Rear, points: {n}",
+      "center": "Centre, points: {n}",
+      "lfe": "Subwoofer, points: {n}"
+    },
+    "rideNames": {
+      "gain": "volume",
+      "pan": "pan",
+      "depth": "rear",
+      "center": "centre",
+      "lfe": "subwoofer"
+    },
+    "dropRide": "Remove recording: {name}",
+    "inserts": "Strip effects",
+    "addInsert": "Add effect"
   }
 }

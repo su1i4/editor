@@ -74,6 +74,10 @@ export function nearest(points: Tick[], t: Tick, reach: Tick): Tick | null {
   return best !== undefined && Math.abs(best - t) <= reach ? best : null;
 }
 
+const SAMPLE = 5;
+/** Кадр шире 60 точек, и в руках один звук: дальше правим до сэмпла (AU-04). */
+const isFine = (s: EditorSession, ids: string[]) => s.state.scale < s.step / 60 && ids.every((i) => s.sequence.tracks[s.sequence.items[i]!.trackId]?.kind === 'audio');
+
 type Plan = { command: Command; args: Record<string, unknown> };
 export type Gesture = {
   move(p: Point, e: PointerEvent): void;
@@ -88,6 +92,8 @@ function editGesture(s: EditorSession, o: {
   /** Точки клипа, которые могут прилипнуть. */
   anchors: Tick[];
   plan: (delta: Tick, p: Point, e: PointerEvent) => Plan;
+  /** Правка умеет вставать на сэмпл, а не только на кадр. */
+  fine?: boolean;
   /** Какой кадр показать в Program. */
   peek?: (doc: ProjectDoc, delta: Tick) => Tick | null;
   click?: () => void;
@@ -112,7 +118,8 @@ function editGesture(s: EditorSession, o: {
         }
         if (best !== null) delta += best;
       }
-      delta = Math.round(delta / s.step) * s.step;
+      const step = o.fine ? SAMPLE : s.step;
+      delta = Math.round(delta / step) * step;
       plan = o.plan(delta, p, e);
       const draft = s.preview(plan.command, plan.args as never);
       if (!draft) { plan = null; return; }
@@ -120,8 +127,10 @@ function editGesture(s: EditorSession, o: {
       const lead = now.items[o.ids[0]!];
       const was = s.sequence.items[o.ids[0]!];
       if (lead && was) {
-        const shift = Math.round(((lead.start - was.start) || (endOf(lead) - endOf(was)) || (was.sourceIn - lead.sourceIn)) / s.step);
-        s.ui.setState({ hint: { at: lead.start, text: `${shift > 0 ? '+' : ''}${shift}  ${formatTimecode(lead.start, now.fps)}  ${formatTimecode(lead.duration, now.fps)}` } });
+        const moved = (lead.start - was.start) || (endOf(lead) - endOf(was)) || (was.sourceIn - lead.sourceIn);
+        // Крупно считаем сэмплы, иначе кадры.
+        const shift = Math.round(moved / step);
+        s.ui.setState({ hint: { at: lead.start, text: `${shift > 0 ? '+' : ''}${shift}${o.fine ? ` / ${(moved / 240).toFixed(2)} ms` : ''}  ${formatTimecode(lead.start, now.fps)}  ${formatTimecode(lead.duration, now.fps)}` } });
       }
       const at = o.peek?.(draft, delta);
       if (at !== undefined && at !== null) { peeked = true; s.peek(draft, at); }
@@ -239,9 +248,10 @@ export function begin(s: EditorSession, d: Down): Gesture | null {
 function trimming(s: EditorSession, d: Down, ids: string[], edge: 'start' | 'end', how: 'trim' | 'ripple' | 'rate'): Gesture {
   const lead = s.sequence.items[ids[0]!]!;
   s.select(ids);
+  const fine = how === 'trim' && isFine(s, ids);
   return editGesture(s, {
-    from: d.p, ids, anchors: [edge === 'start' ? lead.start : endOf(lead)],
-    plan: (delta) => (how === 'rate' ? { command: stretchItems, args: { ids, edge, delta } } : { command: trimItems, args: { ids, edge, delta, ripple: how === 'ripple' } }),
+    from: d.p, ids, fine, anchors: [edge === 'start' ? lead.start : endOf(lead)],
+    plan: (delta) => (how === 'rate' ? { command: stretchItems, args: { ids, edge, delta } } : { command: trimItems, args: { ids, edge, delta, ripple: how === 'ripple', fine } }),
     peek: (doc) => {
       const i = doc.sequences[s.state.sequenceId]!.items[ids[0]!]!;
       return edge === 'start' ? i.start : endOf(i) - s.step;
@@ -425,8 +435,9 @@ function moving(s: EditorSession, d: Down, ids: string[], click?: () => void): G
   const { rows } = layout(q, s.state.trackSize);
   const rowAt = (y: number) => rows.findIndex((r) => y - RULER + d.top < r.top + r.height);
   const from = rows[rowAt(d.p.y)];
+  const fine = isFine(s, items.map((i) => i.id));
   return editGesture(s, {
-    from: d.p, ids: items.map((i) => i.id), anchors, click,
+    from: d.p, ids: items.map((i) => i.id), anchors, click, fine,
     plan: (delta, p, e) => {
       const to = rows[rowAt(p.y)];
       const lanes: { video?: number; audio?: number } = {};
@@ -435,7 +446,7 @@ function moving(s: EditorSession, d: Down, ids: string[], click?: () => void): G
         const order = q.trackOrder.filter((t) => q.tracks[t]!.kind === from.track.kind);
         lanes[from.track.kind] = order.indexOf(to.track.id) - order.indexOf(from.track.id);
       }
-      return { command: moveItems, args: { ids: items.map((i) => i.id), delta, lanes, mode: e.ctrlKey || e.metaKey ? 'insert' : 'overwrite' } };
+      return { command: moveItems, args: { ids: items.map((i) => i.id), delta, lanes, mode: e.ctrlKey || e.metaKey ? 'insert' : 'overwrite', fine } };
     },
   });
 }

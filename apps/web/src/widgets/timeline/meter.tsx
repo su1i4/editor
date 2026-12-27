@@ -13,7 +13,7 @@ export function MeterStrip() {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let raf = 0;
-    const hold = [0, 1].map(() => ({ level: 0, peak: 0, at: 0 }));
+    const hold = [0, 1, 2, 3, 4, 5].map(() => ({ level: 0, peak: 0, at: 0 }));
     let quiet = 0;
     const paint = () => {
       raf = requestAnimationFrame(paint);
@@ -22,7 +22,7 @@ export function MeterStrip() {
       if (!c || !lv) return;
       const now = performance.now();
       // Всё давно тихо: не перерисовываем зря.
-      quiet = lv.left + lv.right > 0 ? 0 : quiet + 1;
+      quiet = lv.all.some((v) => v > 0) ? 0 : quiet + 1;
       if (quiet > 240 && c.dataset.drawn) return;
       c.dataset.drawn = '1';
       const k = devicePixelRatio || 1;
@@ -34,17 +34,20 @@ export function MeterStrip() {
       const y = (db: number) => 6 + ((Math.max(LOW, Math.min(0, db)) / LOW) * (h - 12));
       const shade = g.createLinearGradient(0, y(0), 0, y(LOW));
       shade.addColorStop(0, '#f08a7e'); shade.addColorStop(0.05, '#f08a7e'); shade.addColorStop(0.1, '#f0c23c'); shade.addColorStop(0.3, '#7fc98f'); shade.addColorStop(1, '#4c7d63');
-      [lv.left, lv.right].forEach((v, i) => {
+      // Стерео двумя широкими столбиками, 5.1 шестью узкими.
+      const [gap, bar] = lv.all.length > 2 ? [3.3, 2.6] : [10, 8];
+      c.dataset.channels = String(lv.all.length);
+      lv.all.forEach((v, i) => {
         const m = hold[i]!;
         m.level = Math.max(v, m.level * 0.9);
         if (v >= m.peak || now - m.at > 1500) { m.peak = v; m.at = now; }
-        const x = 6 + i * 10;
+        const x = 6 + i * gap;
         g.fillStyle = '#191919';
-        g.fillRect(x, 6, 8, h - 12);
+        g.fillRect(x, 6, bar, h - 12);
         g.fillStyle = shade;
         const top = y(toDb(m.level));
-        g.fillRect(x, top, 8, h - 6 - top);
-        if (m.peak > 0.001) { g.fillStyle = m.peak >= 1 ? '#f08a7e' : '#e6e6e6'; g.fillRect(x, y(toDb(m.peak)), 8, 1.5); }
+        g.fillRect(x, top, bar, h - 6 - top);
+        if (m.peak > 0.001) { g.fillStyle = m.peak >= 1 ? '#f08a7e' : '#e6e6e6'; g.fillRect(x, y(toDb(m.peak)), bar, 1.5); }
       });
       g.fillStyle = '#a8a8a8';
       g.font = '9px system-ui, sans-serif';

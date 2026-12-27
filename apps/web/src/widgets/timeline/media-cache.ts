@@ -1,12 +1,32 @@
 import { parseWaveform, type Asset, type MediaRef, type Waveform } from '@editor/schema';
 
+const PIECE = 24_000;
 type Slot<T> = { url: string; value: T | null };
 
 /** Миниатюры и волны для рисования на канвасе. Грузятся, когда клип впервые появился на экране. */
 export class MediaCache {
   private waves = new Map<string, Slot<Waveform>>();
   private images = new Map<string, Slot<HTMLImageElement>>();
-  constructor(private readonly onLoad: () => void) {}
+  private pieces = new Map<string, Float32Array | null>();
+  constructor(private readonly onLoad: () => void, private readonly peek: (refId: string, from: number, count: number) => Promise<Float32Array[] | null>) {}
+
+  /** Один сэмпл файла на 48 кГц, оба канала вместе. null: ещё читается. */
+  sample(refId: string, n: number): number | null {
+    if (n < 0) return 0;
+    const block = Math.floor(n / PIECE);
+    const key = `${refId}/${block}`;
+    const known = this.pieces.get(key);
+    if (known === undefined) {
+      this.pieces.set(key, null);
+      if (this.pieces.size > 80) for (const [k, v] of this.pieces) if (v && k !== key) { this.pieces.delete(k); break; }
+      void this.peek(refId, block * PIECE, PIECE).catch(() => null).then((x) => {
+        if (!x) { setTimeout(() => this.pieces.delete(key), 5000); return; }
+        this.pieces.set(key, x[0]!.map((v, i) => (v + (x[1] ?? x[0]!)[i]!) / 2));
+        this.onLoad();
+      });
+    }
+    return known ? known[n - block * PIECE]! : null;
+  }
 
   wave(asset: Asset | undefined): Waveform | null {
     const url = asset?.urls?.waveform;

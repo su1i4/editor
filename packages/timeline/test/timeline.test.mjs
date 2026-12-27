@@ -762,3 +762,17 @@ test('удары: маркеры и раскладка клипов (AU-23)', ()
   assert.equal(b.show(b.V1), '0+80@100 80+80@300 160+80@500');
   valid(b);
 });
+
+test('запись ручки прореживается без потери формы, ручка типа ставит эффект один раз', () => {
+  const p = Array.from({ length: 400 }, (_, i) => ({ t: i * 1000, v: i < 100 ? 1 : i < 200 ? 1 - (i - 100) / 100 : Math.abs(Math.sin(i / 30)) }));
+  const got = t.thin(p);
+  assert.ok(got.length < 60, `${got.length}`);
+  for (const { t: at, v } of p) assert.ok(Math.abs(valueAt({ value: 0, keys: got.map((k) => ({ ...k, interp: 'linear' })) }, at) - v) < 0.005);
+  const b = music(50);
+  const id = b.at(b.A2, 0);
+  b.run(t.setRoleKnob, { ids: [id], type: 'voiceClean', param: 'strength', value: 40 }).run(t.setRoleKnob, { ids: [id], type: 'voiceClean', param: 'strength', value: 900 });
+  const fx = seqOf(b).items[id].effects;
+  assert.deepEqual([fx.length, fx[0].params.strength.value], [1, 100]);
+  b.fails(t.setRoleKnob, { ids: [id], type: 'voiceClean', param: 'nope', value: 1 }, 'NOT_FOUND');
+  valid(b);
+});

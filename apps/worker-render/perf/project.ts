@@ -1,5 +1,5 @@
 import { createProjectDoc, defaultGraphic, defaultStyle, defaultText, loopAnim, presetAnim, type ProjectDoc } from '@editor/schema';
-import { addEffect, addGraphic, addMedia, addTrack, addTransition, execute, placeClips, setProperty } from '@editor/timeline';
+import { addBus, addEffect, addGraphic, addMedia, addTrack, addTransition, execute, newEffect, placeClips, setProperty, setRoute, setSend, setStripEffects, setTime } from '@editor/timeline';
 
 const S = 240_000;
 export const BLOCK = 20;
@@ -8,16 +8,17 @@ type Cmd = Parameters<typeof execute>[1];
 /**
  * Ролик для замера собран теми же командами, что и в редакторе.
  * basic: один слой 1080p, минимум из раздела 27. main: 3 видеослоя, цвет, размытие, титр, переход и обработанный звук.
+ * flow: замедление вдвое с дорисовкой кадров, стабилизации нет. mixer: main, но звук идёт через микшер с субмиксом, эхом и чисткой голоса.
  * cold: каждые две секунды новый эффект и новый переход, которых ещё не было на экране.
  */
-export function makeProject(kind: 'basic' | 'main' | 'cold', blocks = 1): ProjectDoc {
+export function makeProject(kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer', blocks = 1): ProjectDoc {
   let doc = createProjectDoc({ sequenceName: 'Замер', preset: 'youtube1080', frameRate: '30' });
   const sequenceId = doc.sequenceOrder[0]!;
   let n = 0;
   const raw = (c: Cmd, a: object) => { doc = execute(doc, c, a as never, `b${n++}`); };
   const run = (c: Cmd, a: object) => raw(c, { sequenceId, ...a });
   for (const id of ['cam1', 'cam2', 'hd']) raw(addMedia, { id, assetId: id, name: id, kind: 'video', hasAudio: true, duration: 24 * S, interpretation: {} });
-  if (kind === 'main') run(addTrack, { kind: 'video' });
+  if (kind === 'main' || kind === 'mixer') run(addTrack, { kind: 'video' });
   const tracks = Object.values(doc.sequences[sequenceId]!.tracks);
   const track = (name: string) => tracks.find((t) => t.name === name)!.id;
   const put = (name: string, ref: string, at: number, from: number, seconds: number) =>
@@ -35,6 +36,11 @@ export function makeProject(kind: 'basic' | 'main' | 'cold', blocks = 1): Projec
   if (kind === 'basic') {
     put('V1', 'hd', 0, 0, BLOCK);
     put('A1', 'hd', 0, 0, BLOCK);
+    return doc;
+  }
+  if (kind === 'flow') {
+    run(placeClips, { at: 0, mode: 'overwrite', clips: [{ mediaRefId: 'hd', sourceIn: S, duration: BLOCK * S, speed: 0.5, trackId: track('V1'), audio: false }] });
+    run(setTime, { ids: on('V1'), interpolation: 'flow' });
     return doc;
   }
   if (kind === 'cold') {
@@ -70,5 +76,17 @@ export function makeProject(kind: 'basic' | 'main' | 'cold', blocks = 1): Projec
   effect(on('V3'), 'gaussian', {});
   effect(on('A1'), 'eq', { b3gain: 6 });
   effect(on('A1'), 'compressor', {});
+  if (kind === 'mixer') {
+    run(addBus, { name: 'Зал' });
+    run(addBus, { name: 'Группа' });
+    const [hall, group] = Object.keys(doc.sequences[sequenceId]!.buses!);
+    const fx = (strip: string, ...types: string[]) => run(setStripEffects, { strip, effects: types.map((t, i) => newEffect(t, `${strip}${i}`, i)) });
+    run(setSend, { strip: track('A1'), to: hall, gain: 0.4 });
+    run(setRoute, { strip: track('A2'), out: group });
+    fx(track('A1'), 'voiceClean', 'enhance');
+    fx(hall!, 'reverb');
+    fx(group!, 'multiband');
+    fx('master', 'limiter');
+  }
   return doc;
 }

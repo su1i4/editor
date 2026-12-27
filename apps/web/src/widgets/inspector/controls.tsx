@@ -22,7 +22,7 @@ export function NumberField({ value, onDrag, onCommit, onCancel, label, min, max
   return (
     <button
       type="button" role="spinbutton" aria-label={label} aria-valuenow={value} aria-valuemin={min} aria-valuemax={max} disabled={disabled}
-      className="h-7 min-w-14 cursor-ew-resize touch-none rounded px-1.5 text-left text-accent tabular-nums hover:bg-raised disabled:text-muted"
+      className="h-7 min-w-14 whitespace-nowrap cursor-ew-resize touch-none rounded px-1.5 text-left text-accent tabular-nums hover:bg-raised disabled:text-muted"
       onPointerDown={(e) => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, from: value, now: value, moved: false }; } }}
       onPointerMove={(e) => {
         const d = drag.current;

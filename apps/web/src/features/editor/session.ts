@@ -11,11 +11,12 @@ import type { z } from 'zod';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { DocumentStore } from '@/entities/document';
 import { isSound, transitionPrefs } from './prefs';
+import { Rides } from './rides';
 
 export const TOOLS = ['select', 'forward', 'ripple', 'roll', 'rate', 'razor', 'slip', 'slide'] as const;
 export type Tool = (typeof TOOLS)[number];
 /** Что показано в левой верхней панели рядом с Program. */
-export const SIDES = ['source', 'props', 'titles', 'captions', 'effects', 'color', 'scopes'] as const;
+export const SIDES = ['source', 'props', 'titles', 'captions', 'effects', 'color', 'mixer', 'scopes'] as const;
 export type Vision = { kind: 'mask' | 'points' | 'faces' | 'person' | 'camera'; itemId: string; maskId?: string; done: number; total: number; stop: () => void; live?: { t: Tick; plane?: readonly number[]; spots?: number[] } };
 export type Side = (typeof SIDES)[number];
 export type Panel = 'library' | 'source' | 'program' | 'timeline';
@@ -89,7 +90,8 @@ export type EditorState = {
 
 type Clip = z.input<(typeof placeClips)['args']>['clips'][number];
 const NO_MARKS: Marks = { in: null, out: null };
-export const MIN_SCALE = 96; // 1 кадр при 25 к/с занимает 100 пикселей
+/** Ближе некуда: один сэмпл 48 кГц (5 тиков) занимает 10 пикселей (AU-04). */
+export const MIN_SCALE = 0.5;
 
 /** Одно открытое окно редактора: выделение, плееры и действия. Кнопки и клавиши зовут одни и те же методы. */
 export class EditorSession {
@@ -113,6 +115,7 @@ export class EditorSession {
   private noticeId = 0;
   private unsubscribe: () => void;
   private compiled: { doc: ProjectDoc; id: string; scene: Scene } | null = null;
+  readonly rides: Rides;
   /** Ширина видимой части таймлайна в пикселях. Её сообщает сам таймлайн. */
   viewport = 800;
 
@@ -123,11 +126,13 @@ export class EditorSession {
       sourceMarks: {}, patch: {}, untargeted: new Set(), scale: 240_000 / 40, scroll: 0, trackSize: 'medium', focus: 'timeline', side: 'source', scope: 'waveform', view: { p3: false, warn: false }, reference: null, mask: null, transition: null, writing: null, pen: false, vision: null, retrack: null, tracker: null, fonts: 0, speedLines: false, volumeLines: true, record: null,
       maximized: null, loop: false, guides: false, quality: 0, playing: { source: false, program: false }, stats: null, fatal: null, notice: null, typing: null, dialog: null,
     }));
+    this.rides = new Rides(this);
     this.unsubscribe = doc.subscribe(() => this.documentChanged());
     doc.onProblem = (e) => this.report(e);
   }
 
   dispose(): void {
+    this.rides.dispose();
     this.unsubscribe();
     this.state.vision?.stop();
     this.setReference(null);
@@ -279,7 +284,10 @@ export class EditorSession {
   lutTables(): Luts { return Object.fromEntries(this.luts); }
 
   setSide(side: Side): void {
+    const was = this.state.side;
     this.ui.setState({ side });
+    // Открытому микшеру нужны столбики каждой полосы, закрытому лишний счёт ни к чему.
+    if ((was === 'mixer') !== (side === 'mixer') && this.compiled) this.compile(true);
     this.program?.setScopes(side === 'scopes' ? this.state.scope : null);
   }
   setScope(scope: ScopeKind): void {
@@ -323,7 +331,7 @@ export class EditorSession {
   }
 
   private sceneOf(doc: ProjectDoc): Scene {
-    return compileSequence(doc, doc.sequences[this.state.sequenceId]!, { calm: this.state.writing?.id });
+    return compileSequence(doc, doc.sequences[this.state.sequenceId]!, { calm: this.state.writing?.id, mixer: this.state.side === 'mixer' });
   }
   /** Набор титра прямо на мониторе. null: закончили. */
   write(writing: EditorState['writing']): void {

@@ -1,4 +1,4 @@
-import { compileSequence, Player, startExport, type PreviewStats, type SourceSpec } from '@editor/engine';
+import { compileSequence, measureEffects, Player, startExport, type PreviewStats, type SourceSpec } from '@editor/engine';
 import { defaultExport, resolveExport, type ProjectDoc } from '@editor/schema';
 import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input } from 'mediabunny';
 import { BLOCK, makeProject } from './project';
@@ -134,12 +134,14 @@ const bench = {
     await open();
     return { h264_4k: await decoder('cam1'), h264_1080: await decoder('hd'), h264_proxy: await decoder('cam1.proxy'), hevc10_4k: await decoder('hevc') };
   },
-  async playback(o: { kind: 'basic' | 'main' | 'cold'; proxy: boolean; seconds: number }) {
+  async playback(o: { kind: 'basic' | 'main' | 'cold' | 'flow' | 'mixer'; proxy: boolean; seconds: number }) {
     await open();
     use(makeProject(o.kind));
     player.setUseProxy(o.proxy);
     return play(Math.min(o.seconds, BLOCK - 0.2));
   },
+  /** Сколько миллисекунд стоит каждый эффект на кадре 1080p (FX-04). */
+  async loads() { await open(); return measureEffects(false, AbortSignal.timeout(60_000)); },
   async response(o: { starts: number; seeks: number }) {
     await open();
     seed = 7;

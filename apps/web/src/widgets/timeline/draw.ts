@@ -110,7 +110,7 @@ function ruler(s: Scene, x: (t: Tick) => number, right: Tick): void {
     g.fillRect(a, RULER - 6, b - a, 6);
   }
   const frame = frameDuration(q.fps);
-  const { major, minor } = rulerStep(scale, frame, q.fps.num / q.fps.den);
+  const { major, minor, fine } = rulerStep(scale, frame, q.fps.num / q.fps.den);
   g.font = '11px system-ui, sans-serif';
   g.textAlign = 'left';
   for (let t = Math.floor(scroll / minor) * minor; t < right; t += minor) {
@@ -120,13 +120,15 @@ function ruler(s: Scene, x: (t: Tick) => number, right: Tick): void {
     g.fillRect(at, main ? 14 : 22, 1, RULER - (main ? 14 : 22));
     if (main) {
       g.fillStyle = COLOR.muted;
-      g.fillText(formatTimecode(t, q.fps), at + 4, 9);
+      g.fillText(fine ? (t / 240_000).toFixed(5) : formatTimecode(t, q.fps), at + 4, 9);
     }
   }
   for (const m of Object.values(q.markers)) {
     if (m.at + m.duration < scroll || m.at > right) continue;
     const at = Math.round(x(m.at));
     g.fillStyle = MARKER_COLORS[m.color] ?? COLOR.accent;
+    // Удары стоят часто: вместо флажка короткая черта.
+    if (m.kind === 'beat') { g.fillRect(at, 17, 2, 10); continue; }
     if (m.duration) g.fillRect(at, 16, m.duration / scale, 4);
     g.beginPath();
     g.moveTo(at - 5, 13);
@@ -344,8 +346,39 @@ function frames(s: Scene, i: Item, asset: Asset | undefined, left: number, a: nu
   }
 }
 
+/** Очень крупно: настоящие сэмплы линией, с точками, когда они уже видны по отдельности (AU-04). */
+function samplesOf(s: Scene, i: Item, a: number, b: number, y: number, h: number, x: (t: Tick) => number): boolean {
+  const { g, state: { scale } } = s;
+  const rate = usedOf(i) / i.duration;
+  if (!i.mediaRefId || (scale * rate) / 5 > 60) return false;
+  const middle = y + h / 2;
+  const start = x(i.start);
+  const dots = 5 / (scale * rate) >= 6;
+  const from = Math.max(0, (a - start) * scale);
+  const to = Math.min(i.duration, (b - start) * scale);
+  const step = Math.max(5 / rate, scale / 4);
+  g.strokeStyle = COLOR.wave;
+  g.fillStyle = COLOR.wave;
+  g.beginPath();
+  let first = true;
+  const spots: [number, number][] = [];
+  for (let t = Math.floor(from / step) * step; t <= to + step; t += step) {
+    const n = Math.round(sourceAt(i, i.start + Math.min(i.duration, Math.max(0, t))) / 5);
+    const v = s.cache.sample(i.mediaRefId, n);
+    if (v === null) return false;
+    const [px, py] = [start + t / scale, Math.min(y + h, Math.max(y, middle - v * gainNow(i, Math.min(i.duration, Math.max(0, t))) * (h / 2)))];
+    if (first) g.moveTo(px, py); else g.lineTo(px, py);
+    first = false;
+    if (dots) spots.push([px, py]);
+  }
+  g.stroke();
+  for (const [px, py] of spots) g.fillRect(px - 1.5, py - 1.5, 3, 3);
+  return true;
+}
+
 function wave(s: Scene, i: Item, asset: Asset | undefined, a: number, b: number, y: number, h: number, x: (t: Tick) => number): void {
   const { g, state: { scale } } = s;
+  if (samplesOf(s, i, a, b, y, h, x)) return;
   const w = s.cache.wave(asset);
   const middle = y + h / 2;
   if (!w) {

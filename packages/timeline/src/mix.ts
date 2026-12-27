@@ -1,7 +1,7 @@
 import { AUTOMATION_MODES, busSchema, effectDef, effectSchema, isSoundEffect, MAX_BUSES, MAX_GAIN, SOUND_ROLES, stripSchema, type Animatable, type Bus, type Effect, type Item, type Key, type Sequence, type Strip } from '@editor/schema';
 import { z } from 'zod';
 import { defineCommand, refuse, type Context } from './command.js';
-import { fitParam } from './properties.js';
+import { fitParam, newEffect } from './properties.js';
 import { endOf, SequenceEdit } from './sequence-edit.js';
 
 const id = z.string().min(1).max(64);
@@ -170,6 +170,48 @@ export const setRole = defineCommand({
   },
 });
 
+/** Ручка типа клипа: это параметр обычного эффекта. Нет эффекта, значит ставим. */
+export const setRoleKnob = defineCommand({
+  id: 'timeline.setRoleKnob',
+  args: z.object({ ...seq, ids: z.array(id).min(1), type: z.string(), param: z.string(), value: z.number() }),
+  run(doc, a, ctx) {
+    const e = new SequenceEdit(doc, a.sequenceId, ctx);
+    const def = effectDef(a.type);
+    if (!def || !isSoundEffect(a.type) || !Object.hasOwn(def.params, a.param)) refuse('NOT_FOUND');
+    const items = e.editable(a.ids).filter((i) => i.audio);
+    if (!items.length) refuse('NOTHING');
+    const value = fitParam(def!.params[a.param]!, a.value);
+    for (const i of items) {
+      const old = i.effects.find((x) => x.type === a.type);
+      const fresh = old ?? newEffect(a.type, e.newId(), 1);
+      const next: Effect = { ...fresh, enabled: true, params: { ...fresh.params, [a.param]: { value } } };
+      e.put({ ...i, effects: old ? i.effects.map((x) => (x === old ? next : x)) : [...i.effects, next] });
+    }
+    return e.finish();
+  },
+});
+
+/**
+ * Прореживает записанное движение ручки: лишние точки на прямой не нужны, форма остаётся в пределах tolerance.
+ */
+export function thin(points: readonly { t: number; v: number }[], tolerance = 0.004): { t: number; v: number }[] {
+  if (points.length < 3) return [...points];
+  const keep = new Set([0, points.length - 1]);
+  const stack: [number, number][] = [[0, points.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const [p, q] = [points[a]!, points[b]!];
+    let [worst, at] = [tolerance, -1];
+    for (let i = a + 1; i < b; i++) {
+      const line = p.v + ((q.v - p.v) * (points[i]!.t - p.t)) / Math.max(1, q.t - p.t);
+      const off = Math.abs(points[i]!.v - line);
+      if (off > worst) [worst, at] = [off, i];
+    }
+    if (at > 0) { keep.add(at); stack.push([a, at], [at, b]); }
+  }
+  return [...keep].sort((x, y) => x - y).map((i) => points[i]!);
+}
+
 /** AU-21. Приглушает клипы под речь ключами громкости. speech: где говорят, в тиках секвенции. */
 export const duck = defineCommand({
   id: 'timeline.duck',
@@ -216,7 +258,7 @@ export const setBeats = defineCommand({
   run(doc, a, ctx) {
     const e = new SequenceEdit(doc, a.sequenceId, ctx);
     const kept = Object.entries(e.seq.markers).filter(([, m]) => m.kind !== 'beat' || m.at < a.from || m.at >= a.to);
-    const made = [...new Set(a.at.map((t) => e.snap(t)))].map((at) => { const fresh = e.newId(); return [fresh, { id: fresh, at, duration: 0, name: '', color: '#f0a83c', kind: 'beat' as const, note: '' }] as const; });
+    const made = [...new Set(a.at.map((t) => e.snap(t)))].map((at) => { const fresh = e.newId(); return [fresh, { id: fresh, at, duration: 0, name: '', color: 'amber', kind: 'beat' as const, note: '' }] as const; });
     return e.finish({ markers: Object.fromEntries([...kept, ...made]) });
   },
 });

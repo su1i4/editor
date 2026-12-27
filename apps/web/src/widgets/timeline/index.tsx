@@ -4,7 +4,7 @@ import { isSoundEffect, FRAME_RATE_KEYS, PRESET_KEYS, transitionDef, type Tick, 
 import { addSequence, addTrack, cutsOf, markersToChapters, markersToCsv, nearestCut, removeSequence, removeTrack, renameSequence, sequenceEnd, syncOffsets, updateTrack } from '@editor/timeline';
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { DRAG, DRAG_EFFECT, DRAG_TRANSITION, isSound, transitionPrefs, Icon, IconButton, TOOLS, useEditor, useEditorState, useSequence, type Tool } from '@/features/editor';
+import { clipsOnBeats, DRAG, DRAG_EFFECT, DRAG_TRANSITION, isSound, transitionPrefs, Icon, IconButton, TOOLS, useEditor, useEditorState, useSequence, type Tool } from '@/features/editor';
 import { useUploads } from '@/features/upload';
 import { Button, Dialog, Menu, SelectField, TextField } from '@/shared/ui';
 import { draw } from './draw';
@@ -60,6 +60,7 @@ export function Timeline() {
             { label: t('keys.speedLines'), onSelect: () => s.ui.setState((x) => ({ speedLines: !x.speedLines })) },
             { label: t('keys.volumeLines'), onSelect: () => s.ui.setState((x) => ({ volumeLines: !x.volumeLines })) },
             { label: t('addAdjustment'), onSelect: () => s.addAdjustment() },
+            ...[1, 2, 4].map((n) => ({ label: t(`onBeats.${n}`), onSelect: () => clipsOnBeats(s, n) })),
             { label: t('closeGaps'), onSelect: () => s.closeAllGaps() },
           ]),
           { label: t('exportCsv'), onSelect: () => save(`${sequence.name}.csv`, `\ufeff${markersToCsv(sequence)}`, 'text/csv') },
@@ -101,7 +102,7 @@ function Lanes({ readOnly }: { readOnly: boolean }) {
   const { rows, height } = useMemo(() => layout(sequence, trackSize), [sequence, trackSize]);
   const offsets = useMemo(() => syncOffsets(sequence), [sequence]);
   const queued = useRef(0);
-  const [cache] = useState(() => new MediaCache(() => redraw.current()));
+  const [cache] = useState(() => new MediaCache(() => redraw.current(), async (id, from, count) => (await s.program?.mixer.peek(id, from, count)) ?? null));
   const redraw = useRef<() => void>(() => {});
 
   const paint = () => {

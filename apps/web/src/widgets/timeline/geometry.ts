@@ -62,12 +62,17 @@ export const itemAt = (list: Item[] | undefined, at: Tick): Item | undefined => 
 };
 
 /** Шаг делений линейки: от одного кадра до часа, подпись не чаще чем раз в 90 пикселей. */
-export function rulerStep(scale: number, frame: Tick, fps: number): { major: Tick; minor: Tick } {
+export function rulerStep(scale: number, frame: Tick, fps: number): { major: Tick; minor: Tick; fine: boolean } {
+  // Кадр шире экрана: делим его на доли секунды, от 0,05 мс.
+  if (frame / scale > 900) {
+    const major = [12, 24, 48, 120, 240, 480, 1200, 2400].find((t) => t / scale >= 90) ?? 2400;
+    return { major, minor: major / (major === 12 || major === 48 || major === 480 ? 4 : 5), fine: true };
+  }
   const second = Math.round(fps) * frame;
   const steps: [Tick, number][] = [
     [frame, 1], [2 * frame, 2], [5 * frame, 5], [10 * frame, 10],
     [second, 5], [2 * second, 4], [5 * second, 5], [10 * second, 10], [30 * second, 6], [60 * second, 6], [120 * second, 4], [300 * second, 5], [600 * second, 10], [1800 * second, 6], [3600 * second, 6],
   ];
   const [major, parts] = steps.find(([t]) => t / scale >= 90) ?? steps.at(-1)!;
-  return { major, minor: major / parts };
+  return { major, minor: major / parts, fine: false };
 }

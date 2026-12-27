@@ -9,6 +9,7 @@ import { ColorPanel } from '../color';
 import { Effects } from '../effects';
 import { Inspector } from '../inspector';
 import { Loudness } from './loudness';
+import { Mixer } from '../mixer';
 import { Monitor } from '../monitor';
 import { Titles } from '../titles';
 
@@ -30,6 +31,7 @@ export function SidePanel({ workspaceId, readOnly }: { workspaceId: string; read
       {side === 'captions' && <div className="min-h-0"><Captions workspaceId={workspaceId} readOnly={readOnly} /></div>}
       {side === 'effects' && <div className="min-h-0"><Effects workspaceId={workspaceId} readOnly={readOnly} /></div>}
       {side === 'color' && <div className="min-h-0"><ColorPanel readOnly={readOnly} /></div>}
+      {side === 'mixer' && <div className="min-h-0"><Mixer readOnly={readOnly} /></div>}
       {side === 'scopes' && <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto]"><Scopes /><Loudness /></div>}
     </div>
   );

@@ -119,7 +119,7 @@ await session(async (call, browser) => {
   say(`Видеокарта: ${JSON.stringify(a)}, ${JSON.stringify(gpu.devices)}, ${String(gpu.driver)}`);
   say(`Статус: ${JSON.stringify(gpu.status)}`);
   if (software && !CPU_OK) return;
-  if (MODE !== 'long') report.decoders = await part('Декодер', () => call('decoders'));
+  if (MODE !== 'long') { report.decoders = await part('Декодер', () => call('decoders')); report.loads = await part('Цена эффектов', () => call('loads')); }
 });
 
 if (software && !CPU_OK) {
@@ -163,6 +163,8 @@ if (MODE === 'long') {
       basic: await part('1080p, один слой', () => call('playback', { kind: 'basic', proxy: false, seconds: Math.min(8, PLAY) })),
       main: await part('3 слоя, прокси', () => call('playback', { kind: 'main', proxy: true, seconds: PLAY })),
       cold: await part('Новые эффекты и переходы', () => call('playback', { kind: 'cold', proxy: true, seconds: PLAY })),
+      flow: await part('Замедление с дорисовкой', () => call('playback', { kind: 'flow', proxy: true, seconds: Math.min(10, PLAY) })),
+      mixer: await part('Микшер', () => call('playback', { kind: 'mixer', proxy: true, seconds: Math.min(12, PLAY) })),
       original: await part('3 слоя, оригинал 4K', () => call('playback', { kind: 'main', proxy: false, seconds: Math.min(12, PLAY) })),
       response: await part('Старт и перемотка', () => call('response', { starts: Number(process.env.STARTS ?? 10), seeks: Number(process.env.SEEKS ?? 30) })),
       export: await part('Экспорт', () => call('export', { seconds: Number(process.env.EXPORT ?? 10) })),
@@ -198,6 +200,11 @@ function finish(stop = '') {
     for (const [k, v] of Object.entries(d)) lines.push(`| ${k} (${v.codec}, ${v.size}) | ${f(v.hardware)} | ${f(v.software)} | ${f(v.auto)} | ${v.powerEfficient ? 'да' : 'нет'} |`);
     lines.push('');
   }
+  const loads = report.loads as Record<string, number> | undefined;
+  if (loads && !('error' in loads)) {
+    const all = Object.entries(loads).sort((x, y) => y[1] - x[1]);
+    lines.push('## Цена эффектов на кадре 1080p, мс', '', `Измерено ${all.length}. Дороже 8 мс: ${all.filter(([, v]) => v >= 8).length}, от 2 до 8 мс: ${all.filter(([, v]) => v >= 2 && v < 8).length}, дешевле: ${all.filter(([, v]) => v < 2).length}.`, '', `Самые дорогие: ${all.slice(0, 15).map(([k, v]) => `${k} ${n(v)}`).join(', ')}.`, '');
+  }
   if (runs.length) {
     const rows: [string, string, number, string, number | null][] = [
       ['1 слой 1080p, потеря кадров, %', 'basic.lostPercent', 2, 'до 0,5', 0.5],
@@ -207,6 +214,8 @@ function finish(stop = '') {
       ['уход картинки от звука, мс', 'main.driftMs', 1, 'до 20', 20],
       ['Каждые 2 с новый эффект и переход, потеря, %', 'cold.lostPercent', 2, 'до 0,5', 0.5],
       ['из них видеокарта', 'cold.dropped.gpu', 0, '', null], ['из них поток', 'cold.dropped.thread', 0, '', null],
+      ['Замедление с дорисовкой 1080p, потеря, %', 'flow.lostPercent', 2, 'до 0,5', 0.5], ['видеокарта на кадр, мс, p95', 'flow.gpuMsP95', 1, 'до 33', 33],
+      ['3 слоя и микшер с эффектами, потеря, %', 'mixer.lostPercent', 2, 'до 0,5', 0.5], ['уход картинки от звука, мс', 'mixer.driftMs', 1, 'до 20', 20],
       ['3 слоя из оригиналов 4K, потеря кадров, %', 'original.lostPercent', 2, 'для сведения', null],
       ['Старт, p95, мс', 'response.start.p95', 0, 'до 150', 150],
       ['Перемотка по прокси, p95, мс', 'response.proxy.p95', 0, 'до 100', 100],
@@ -223,7 +232,7 @@ function finish(stop = '') {
       const mid = ok[Math.floor(ok.length / 2)];
       lines.push(`| ${name} | ${xs.map((x) => n(x, digits)).join(' | ')} | ${n(mid, digits)} | ${goal} | ${max === null ? '' : mid !== undefined && ok.length === runs.length && mid <= max ? 'да' : '**нет**'} |`);
     }
-    lines.push('', 'Где терялись кадры (секунда ролика и причина):', '', ...runs.flatMap((r, i) => ['basic', 'main', 'cold', 'original'].map((k) => `- замер ${i + 1}, ${k}: \`${JSON.stringify(at(r, `${k}.places`) ?? {})}\``)), '');
+    lines.push('', 'Где терялись кадры (секунда ролика и причина):', '', ...runs.flatMap((r, i) => ['basic', 'main', 'cold', 'flow', 'mixer', 'original'].map((k) => `- замер ${i + 1}, ${k}: \`${JSON.stringify(at(r, `${k}.places`) ?? {})}\``)), '');
     const errors = runs.flatMap((r, i) => Object.entries(r).filter(([, v]) => (v as { error?: string } | null)?.error).map(([k, v]) => `- замер ${i + 1}, ${k}: ${(v as { error: string }).error}`));
     if (errors.length) lines.push('## Ошибки', '', ...errors, '');
   }

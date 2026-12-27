@@ -117,7 +117,7 @@ function MarkerForm({ id, close }: { id: string; close: () => void }) {
     }}>
       <TextField label={t('marker.name')} name="name" defaultValue={m.name} maxLength={200} autoFocus />
       <TextField label={t('marker.note')} name="note" defaultValue={m.note} maxLength={5000} />
-      <SelectField label={t('marker.kind')} name="kind" defaultValue={m.kind}>{(['note', 'task', 'chapter'] as const).map((k) => <option key={k} value={k}>{t(`marker.kinds.${k}`)}</option>)}</SelectField>
+      <SelectField label={t('marker.kind')} name="kind" defaultValue={m.kind}>{(['note', 'task', 'chapter', 'beat'] as const).map((k) => <option key={k} value={k}>{t(`marker.kinds.${k}`)}</option>)}</SelectField>
       <SelectField label={t('marker.color')} name="color" defaultValue={m.color}>{COLORS.map((c) => <option key={c} value={c}>{t(`marker.colors.${c}`)}</option>)}</SelectField>
       <Actions close={close} extra={<Button variant="danger" className="mr-auto" onClick={() => { if (s.run(removeMarker, { id })) close(); }}>{t('marker.remove')}</Button>} />
     </form>

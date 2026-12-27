@@ -1,4 +1,5 @@
 /// <reference path="./files.d.ts" />
+import type { Span } from './dsp/listen.ts';
 import { EXPORT_FORMATS, type ExportError, type ResolvedExport, type Tick } from '@editor/schema';
 import { AudioMixer } from './audio';
 import { ExportFailure } from './frames';
@@ -191,6 +192,55 @@ export async function measureClips(scene: Scene, ids: readonly string[], sources
     }
     return out;
   } finally {
+    mixer.dispose();
+  }
+}
+
+type Heard = { type: 'speech'; spans: Span[] } | { type: 'beats'; tempo: number; at: number[] };
+/**
+ * Слушает клипы так, как они звучат, но до ручек громкости: приглушение и повторный поиск не зависят от прошлой правки.
+ * Места возвращает в тиках секвенции.
+ */
+export async function listenClips(scene: Scene, ids: readonly string[], sources: Record<string, SourceSpec>, what: 'speech' | 'beats', o: { signal?: AbortSignal; onProgress?: (v: number) => void } = {}): Promise<{ from: Tick; to: Tick; tempo: number }[]> {
+  const clips = audioOf(scene).filter((x) => ids.includes(x.id));
+  const total = clips.reduce((s, c) => s + c.duration, 0);
+  const out: { from: Tick; to: Tick; tempo: number }[] = [];
+  const mixer = new AudioMixer();
+  const worker = new Worker(new URL('./listen.worker.ts', import.meta.url), { type: 'module' });
+  const ask = (x: Float32Array) => new Promise<Heard>((resolve, reject) => {
+    worker.onmessage = ({ data }: MessageEvent<Heard>) => resolve(data);
+    worker.onerror = (e) => reject(new Error(e.message || 'Разбор звука не запустился'));
+    worker.postMessage({ type: what, x }, [x.buffer]);
+  });
+  let done = 0;
+  try {
+    for (const c of clips) {
+      const { cross: _cross, pad: _pad, ...rest } = c;
+      const { mix: _strips, ...bare } = scene;
+      const { gain: _keys, ...work } = c.work ?? { effects: [], pan: { value: 0 } };
+      const one: Scene = { ...bare, layers: [], audio: [{ ...rest, gain: 1, fadeIn: 0, fadeOut: 0, ...(c.work ? { work } : {}) }] };
+      mixer.setSources(await soundFiles(one, sources, false));
+      // Речь разбираем участками по пять минут, музыке нужен ритм целиком: первые двадцать минут.
+      const part = (what === 'speech' ? 300 : 1200) * 240_000;
+      for (let a = c.start; a < c.start + c.duration && (what === 'speech' || a === c.start); a += part) {
+        const end = Math.min(c.start + c.duration, a + part);
+        const mono = new Float32Array(Math.floor((end - a) / 5));
+        for (let t = a; t < end; t += 10 * 240_000) {
+          o.signal?.throwIfAborted();
+          const mix = await mixer.render(one, t, Math.min(end, t + 10 * 240_000));
+          const [l, r] = mix ? [mix.getChannelData(0), mix.getChannelData(1)] : [];
+          if (l && r) for (let i = 0, at = Math.round((t - a) / 5); i < l.length && at + i < mono.length; i++) mono[at + i] = (l[i]! + r[i]!) / 2;
+          o.onProgress?.((done += Math.min(end - t, 10 * 240_000)) / total);
+        }
+        const got = await ask(mono);
+        o.signal?.throwIfAborted();
+        if (got.type === 'speech') out.push(...got.spans.map((x) => ({ from: a + x.from * 5, to: a + x.to * 5, tempo: 0 })));
+        else out.push(...got.at.map((x) => ({ from: a + x * 5, to: a + x * 5, tempo: got.tempo })));
+      }
+    }
+    return out.sort((a, b) => a.from - b.from);
+  } finally {
+    worker.terminate();
     mixer.dispose();
   }
 }

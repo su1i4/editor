@@ -7,3 +7,4 @@ export * from './prefs';
 export * from './normalize';
 export * from './pixels';
 export * from './vision';
+export * from './smart';

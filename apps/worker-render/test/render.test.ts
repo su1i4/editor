@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { createProjectDoc, defaultGraphic, defaultShape, defaultStyle, defaultText, presetAnim, solid, defaultExport, RENDER_QUEUE, type ExportSettings, type ProjectDoc } from '@editor/schema';
 import { fontPrefix, Storage } from '@editor/storage';
-import { addCaptionTrack, addEffect, addGraphic, addMedia, addTransition, execute, freezeFrame, placeClips, setKeys, setFade, setProperty, setSound, setSpeedCurve, setTime, sourceAt } from '@editor/timeline';
+import { addCaptionTrack, addEffect, addGraphic, addMedia, addTransition, execute, freezeFrame, placeClips, setKeys, setLayout, setStrip, setFade, setProperty, setSound, setSpeedCurve, setTime, sourceAt } from '@editor/timeline';
 import { Queue } from 'bullmq';
 import { Pool } from 'pg';
 import { startRenderWorker } from '../src/worker.js';
@@ -223,6 +223,28 @@ test('звук на сервере: высота тона, фильтр, клю�
   assert.ok(Math.abs(level(a, 14, 1) - level(a, 15.6, 0.8) - 20) < 1, `ключ громкости: ${level(a, 14, 1)} и ${level(a, 15.6, 0.8)}`);
   assert.ok(level(a, 7, 1) - level(b, 7, 1) > 20, `срез верха: ${level(a, 7, 1)} и ${level(b, 7, 1)}`);
   assert.ok(level(b, 0.05, 0.1) < level(b, 7, 1) - 15, `нарастание: ${level(b, 0.05, 0.1)}`);
+});
+
+test('микшер и 5.1 на сервере: шесть каналов, каждый со своим звуком', { timeout: 280_000 }, async () => {
+  const sequenceId = doc.sequenceOrder[0]!;
+  const strip = Object.values(doc.sequences[sequenceId]!.tracks).find((t) => t.name === 'A1')!.id;
+  let d = execute(doc, setLayout, { sequenceId, layout: '5.1' });
+  d = execute(d, setStrip, { sequenceId, strip, param: 'depth', value: 0.5, at: 0 });
+  d = execute(d, setStrip, { sequenceId, strip, param: 'gain', value: 0.5, at: 0 });
+  const [wide, plain] = [await finished(await submit({ format: 'h264' }, 0, 120, d)), await finished(await submit({ format: 'h264' }, 0, 120, doc))];
+  assert.deepEqual([wide.status, plain.status], ['done', 'done'], lines.join('\n'));
+  const [a, b] = [await download(wide.storage_key, 'wide.mp4'), await download(plain.storage_key, 'plain.mp4')];
+  const channel = (file: string, c: number) => {
+    const raw = ff('-ss', '1', '-t', '2', '-i', file, '-vn', '-af', `pan=mono|c0=c${c}`, '-ar', '48000', '-f', 'f32le', '-') as Buffer;
+    let sum = 0;
+    for (let i = 0; i < raw.length; i += 4) sum += raw.readFloatLE(i) ** 2;
+    return 10 * Math.log10(sum / (raw.length / 4) + 1e-12);
+  };
+  const front = channel(b, 0);
+  const got = [0, 1, 2, 3, 4, 5].map((c) => channel(a, c) - front);
+  // Ручка вдвое тише (−6 дБ), половина хода назад делит мощность поровну (−3 дБ). Центр и сабвуфер молчат.
+  for (const c of [0, 1, 4, 5]) assert.ok(Math.abs(got[c]! + 9.03) < 0.7, `канал ${c}: ${got}`);
+  for (const c of [2, 3]) assert.ok(got[c]! < -40, `канал ${c}: ${got}`);
 });
 
 test('переход, кривая скорости, стоп-кадр и смешивание на сервере', { timeout: 280_000 }, async () => {

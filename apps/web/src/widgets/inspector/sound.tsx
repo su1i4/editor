@@ -1,10 +1,11 @@
 'use client';
 
-import { CHANNEL_MODES, FADE_SHAPES, fromDb, toDb, type FadeShape, type Item, type Tick } from '@editor/schema';
-import { replaceClip, setFade, setSound } from '@editor/timeline';
+import { CHANNEL_MODES, FADE_SHAPES, fromDb, ROLE_KNOBS, ROLE_TARGET, SOUND_ROLES, toDb, type FadeShape, type Item, type SoundRole, type Tick } from '@editor/schema';
+import { replaceClip, setFade, setRole, setRoleKnob, setSound } from '@editor/timeline';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
-import { NORMALIZE, normalize, useEditor, useSequence } from '@/features/editor';
+import { useEffect, useRef, useState } from 'react';
+import { clearBeats, duckUnderSpeech, markBeats, NORMALIZE, normalize, useEditor, useSequence, type Listen } from '@/features/editor';
+import { Button } from '@/shared/ui';
 import { NumberField, Slider } from './controls';
 import { Property, type Keys } from './property';
 import { Num, Row } from './style';
@@ -63,6 +64,7 @@ export function SoundFields({ item, t: now, keys, readOnly }: { item: Item; t: T
           </select>
         </Row>
       )}
+      <RoleFields item={item} ids={ids} normalizing={busy} toTarget={(v) => run('lufs', v)} readOnly={readOnly} />
       {fade('in')}
       {fade('out')}
       <Row label={t('channels')}><select aria-label={t('channels')} value={audio.channels ?? 'stereo'} disabled={readOnly} onChange={(e) => s.run(setSound, { ids, channels: e.target.value as 'mono' })} className={SELECT}>{CHANNEL_MODES.map((m) => <option key={m} value={m}>{t(`channelModes.${m}`)}</option>)}</select></Row>
@@ -75,6 +77,61 @@ export function SoundFields({ item, t: now, keys, readOnly }: { item: Item; t: T
             s.run(replaceClip, { ids: [item.id], mediaRefId: e.target.value, sourceIn: Math.max(0, item.sourceIn - from.head + to.head + from.at - to.at) });
           }} className={SELECT}>{takes.map((r) => <option key={r.id} value={r.id}>{t('takeN', { n: r.take!.n })}</option>)}</select>
         </Row>
+      )}
+    </>
+  );
+}
+
+/** Умный звук (AU-20…23): тип клипа, ручки под него, приглушение под речь и удары музыки. */
+function RoleFields({ item, ids, normalizing, toTarget, readOnly }: { item: Item; ids: string[]; normalizing: boolean; toTarget: (lufs: number) => void; readOnly: boolean }) {
+  const t = useTranslations('look');
+  const s = useEditor();
+  const { sequence } = useSequence();
+  const role = item.audio!.role;
+  const [duck, setDuck] = useState({ depth: 12, attack: 0.2, release: 0.6 });
+  const [work, setWork] = useState<{ share: number; stop: () => void } | null>(null);
+  const live = useRef(work);
+  live.current = work;
+  useEffect(() => () => live.current?.stop(), []);
+  const listen = (f: (how: Listen) => Promise<void>) => {
+    const abort = new AbortController();
+    const stop = () => abort.abort();
+    setWork({ share: 0, stop });
+    void f({ signal: abort.signal, onProgress: (share) => setWork({ share, stop }) }).catch((e: unknown) => { if (!abort.signal.aborted) { console.error(e); s.inform('measureFailed'); } }).finally(() => setWork(null));
+  };
+  const beats = Object.values(sequence.markers).some((m) => m.kind === 'beat');
+  const base = { cancel: () => {}, readOnly };
+  return (
+    <>
+      <Row label={t('role')}>
+        <select aria-label={t('role')} value={role ?? ''} disabled={readOnly} onChange={(e) => s.run(setRole, { ids, role: (e.target.value || null) as SoundRole | null })} className={SELECT}><option value="">{t('roles.none')}</option>{SOUND_ROLES.map((r) => <option key={r} value={r}>{t(`roles.${r}`)}</option>)}</select>
+        {role && !readOnly && <Button disabled={normalizing} onClick={() => toTarget(ROLE_TARGET[role])}>{t('toLufs', { value: ROLE_TARGET[role] })}</Button>}
+      </Row>
+      {role && ROLE_KNOBS[role].map((k) => {
+        const now = item.effects.find((e) => e.type === k.type && e.enabled)?.params[k.param]?.value;
+        // Частота ощущается по октавам, остальное ровно.
+        const log = k.param === 'freq';
+        const share = typeof now !== 'number' ? 0 : log ? Math.log(now / k.from) / Math.log(k.to / k.from) : (now - k.from) / (k.to - k.from);
+        const value = (x: number) => (log ? k.from * (k.to / k.from) ** (x / 100) : k.from + ((k.to - k.from) * x) / 100);
+        const args = (x: number) => ({ ids, type: k.type, param: k.param, value: value(x) });
+        const f = { label: t(`knobs.${k.knob}`), disabled: readOnly, value: Math.round(Math.min(1, Math.max(0, share)) * 100), min: 0, max: 100, step: 1, onDrag: (x: number) => s.tweak(setRoleKnob, args(x)), onCommit: (x: number) => void s.settle(setRoleKnob, args(x)) };
+        return <Row key={k.knob} label={t(`knobs.${k.knob}`)}><NumberField {...f} digits={0} unit="%" onCancel={() => void s.settle(null)} /><Slider {...f} /></Row>;
+      })}
+      {(role === 'music' || role === 'ambience') && !readOnly && (
+        <div className="grid gap-1 rounded border border-line p-2">
+          <Num {...base} label={t('duck.depth')} value={duck.depth} set={(depth) => setDuck((d) => ({ ...d, depth }))} min={0} max={40} step={1} unit={t('db')} slider={[0, 30]} />
+          <Num {...base} label={t('duck.attack')} value={duck.attack} set={(attack) => setDuck((d) => ({ ...d, attack }))} min={0} max={3} step={0.05} unit={t('sec')} slider={[0, 2]} />
+          <Num {...base} label={t('duck.release')} value={duck.release} set={(release) => setDuck((d) => ({ ...d, release }))} min={0} max={5} step={0.05} unit={t('sec')} slider={[0, 3]} />
+          {work ? (
+            <div className="flex items-center gap-2" data-listen><div role="progressbar" aria-label={t('listening')} aria-valuenow={Math.round(work.share * 100)} aria-valuemin={0} aria-valuemax={100} className="h-1.5 flex-1 overflow-hidden rounded bg-raised"><div className="h-full bg-accent" style={{ width: `${work.share * 100}%` }} /></div><Button onClick={work.stop}>{t('vision.stop')}</Button></div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => listen((how) => duckUnderSpeech(s, ids, { depth: duck.depth, attack: Math.round(duck.attack * 240_000), release: Math.round(duck.release * 240_000) }, how))}>{t('duck.go')}</Button>
+              {role === 'music' && <Button onClick={() => listen((how) => markBeats(s, ids, how))}>{t('beats.find')}</Button>}
+              {role === 'music' && beats && <Button onClick={() => clearBeats(s)}>{t('beats.clear')}</Button>}
+            </div>
+          )}
+        </div>
       )}
     </>
   );
