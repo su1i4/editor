@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "noEmit": true, "allowImportingTsExtensions": true, "declaration": false, "sourceMap": false, "noUncheckedIndexedAccess": false, "lib": ["ESNext", "DOM", "DOM.Iterable"], "types": ["@webgpu/types"] },
+  "include": ["src"]
+}

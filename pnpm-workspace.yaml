@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+# Обоим хватает готовых сборок из зависимостей, их скрипты не нужны.
+allowBuilds:
+  '@parcel/watcher': false
+  '@swc/core': false
+  esbuild: false
+  msgpackr-extract: false

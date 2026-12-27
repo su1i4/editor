@@ -1,0 +1,26 @@
+{
+  "name": "@editor/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./render": "./src/render.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --experimental-transform-types --no-warnings --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@editor/schema": "workspace:*",
+    "@mediabunny/aac-encoder": "^1.66.8",
+    "@mediabunny/flac-encoder": "^1.66.8",
+    "@mediabunny/mp3-encoder": "^1.66.8",
+    "harfbuzzjs": "1.6.4",
+    "gifenc": "^1.0.3",
+    "mediabunny": "^1.66.8"
+  },
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74"
+  }
+}

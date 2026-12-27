@@ -1,0 +1,25 @@
+{
+  "name": "editor",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "eslint .",
+    "db:up": "docker compose up -d",
+    "db:migrate": "pnpm --filter @editor/api migrate",
+    "storage:setup": "pnpm --filter @editor/api storage:setup"
+  },
+  "devDependencies": {
+    "eslint": "^10.17.0",
+    "turbo": "^2.11.17",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.77.0"
+  },
+  "packageManager": "pnpm@11.29.1"
+}

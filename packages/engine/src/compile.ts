@@ -1,0 +1,120 @@
+import { defaultCaptionStyle, isSoundEffect, transitionDef, type CaptionStyle, type Item, type ProjectDoc, type Sequence, type Transition } from '@editor/schema';
+import { NEUTRAL_COLOR, type Art, type AudioClip, type Crossing, type Crossings, type Layer, type Look, type Scene, type Span } from './scene';
+
+type Edges = { in?: Transition; out?: Transition };
+type Cached<T> = { lane: number; edges: Edges; limit: number | undefined; made: T };
+/** Клип не менялся: отдаём тот же объект, и плеер не трогает его декодер. */
+const layers = new WeakMap<Item, Cached<Layer>>();
+const sounds = new WeakMap<Item, Cached<AudioClip>>();
+const crossings = new WeakMap<Transition, Crossing>();
+
+function cached<T>(store: WeakMap<Item, Cached<T>>, i: Item, lane: number, edges: Edges, limit: number | undefined, make: () => T): T {
+  const c = store.get(i);
+  if (c && c.lane === lane && c.limit === limit && c.edges.in === edges.in && c.edges.out === edges.out) return c.made;
+  const made = make();
+  store.set(i, { lane, edges, limit, made });
+  return made;
+}
+
+function crossing(t: Transition): Crossing {
+  let c = crossings.get(t);
+  if (!c) {
+    const image = transitionDef(t.type)?.params.image ? t.params.image?.value : undefined;
+    c = { id: t.id, type: t.type, start: t.start, duration: t.duration, seed: t.seed ?? 0, params: t.params, both: !!t.fromItemId && !!t.toItemId, ...(typeof image === 'string' && image ? { map: image } : {}) };
+    crossings.set(t, c);
+  }
+  return c;
+}
+
+function span(i: Item, e: Edges, limit: number | undefined): Span & { cross?: Crossings } {
+  const { curve } = i.time;
+  const head = e.in ? Math.max(0, i.start - e.in.start) : 0;
+  const tail = e.out ? Math.max(0, e.out.start + e.out.duration - i.start - i.duration) : 0;
+  return {
+    id: i.id, sourceId: i.mediaRefId ?? '', start: i.start, duration: i.duration, sourceIn: i.sourceIn, speed: curve.value, reverse: i.time.reverse,
+    ...(curve.keys?.length ? { curve } : {}), ...(limit === undefined ? {} : { limit }), ...(head || tail ? { pad: { head, tail } } : {}),
+    ...(e.in || e.out ? { cross: { ...(e.in ? { in: crossing(e.in) } : {}), ...(e.out ? { out: crossing(e.out) } : {}) } } : {}),
+  };
+}
+
+const PLAIN = { x: 0.5, y: 0.5, scale: 1, opacity: 1, volume: 0, color: NEUTRAL_COLOR };
+/** У субтитра вид общий на дорожку: сменился он, значит сменился и слой. */
+const captionLayers = new WeakMap<Item, { style: CaptionStyle | undefined; lane: number; made: Layer }>();
+const captionArt = (content: string, s: CaptionStyle, seq: Sequence): Art => ({
+  text: { content, style: s.style, align: s.align, leading: s.leading, width: (s.width * seq.width) / seq.height },
+  graphic: { decor: s.decor, plate: s.plate, knockout: false, anim: {} },
+  dock: { side: s.dock, margin: s.margin },
+});
+
+/** Клип без обработки остаётся на быстром пути: его куски уходят в звуковую карту как есть. */
+function workOf(i: Item): Pick<AudioClip, 'work'> {
+  const effects = i.effects.filter((x) => x.enabled && isSoundEffect(x.type));
+  const a = i.audio;
+  const [pan, channels, gain] = [a?.pan ?? { value: 0 }, a?.channels, a?.gain.keys?.length ? a.gain : undefined];
+  if (!effects.length && !gain && !pan.keys?.length && pan.value === 0 && (!channels || channels === 'stereo')) return {};
+  return { work: { effects, pan, ...(channels ? { channels } : {}), ...(gain ? { gain } : {}) } };
+}
+
+/** Переводит секвенцию проекта в то, что понимает плеер. */
+export function compileSequence(doc: ProjectDoc, seq: Sequence, o: { captions?: boolean; /** Титр, который сейчас набирают: показываем его без анимации. */ calm?: string | undefined } = {}): Scene {
+  const videos = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => t.kind === 'video');
+  const captions = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => o.captions !== false && t.kind === 'caption' && !t.hidden && !t.muted);
+  const audios = seq.trackOrder.map((t) => seq.tracks[t]!).filter((t) => t.kind === 'audio');
+  const solo = audios.some((t) => t.solo);
+  const lanes = new Map(videos.filter((t) => !t.hidden && !t.muted).map((t) => [t.id, videos.indexOf(t)]));
+  const heard = new Set(audios.filter((t) => !t.muted && (!solo || t.solo)).map((t) => t.id));
+  const edges = new Map<string, Edges>();
+  const at = (id: string) => edges.get(id) ?? edges.set(id, {}).get(id)!;
+  for (const t of Object.values(seq.transitions)) {
+    // Выключенный сосед не виден, и переход на этой стороне идёт из пустоты.
+    if (t.fromItemId) at(t.fromItemId).out = t;
+    if (t.toItemId) at(t.toItemId).in = t;
+  }
+  const none: Edges = {};
+
+  const scene: Scene = { width: seq.width, height: seq.height, fps: seq.fps, duration: 0, layers: [], audio: [] };
+  for (const i of Object.values(seq.items)) {
+    scene.duration = Math.max(scene.duration, i.start + i.duration);
+    if (!i.enabled) continue;
+    const spoken = captions.findIndex((t) => t.id === i.trackId);
+    if (i.caption) {
+      if (spoken < 0 || !i.caption.content.trim()) continue;
+      const style = captions[spoken]!.captions;
+      const top = videos.length + spoken;
+      let c = captionLayers.get(i);
+      if (!c || c.style !== style || c.lane !== top) {
+        const look: Look = { kind: 'graphic', motion: i.motion, opacity: i.opacity, blend: i.blend, effects: i.effects.filter((x) => x.enabled), masks: i.masks };
+        captionLayers.set(i, (c = { style, lane: top, made: { ...span(i, none, undefined), name: '', lane: top, ...PLAIN, look, art: captionArt(i.caption.content, style ?? defaultCaptionStyle(), seq) } }));
+      }
+      scene.layers.push(c.made);
+      continue;
+    }
+    const adjustment = i.kind === 'adjustment';
+    const drawn = (i.text || i.shape) && i.graphic;
+    const ref = i.mediaRefId ? doc.mediaRefs[i.mediaRefId] : undefined;
+    if (!adjustment && !drawn && (i.kind !== 'media' || !ref)) continue;
+    const limit = ref && ref.kind !== 'image' ? ref.duration : undefined;
+    const lane = lanes.get(i.trackId);
+    const e = edges.get(i.id) ?? none;
+    if (lane !== undefined) {
+      const calm = i.id === o.calm;
+      const layer = (): Layer => {
+        const look: Look = { kind: adjustment ? 'adjustment' : drawn ? 'graphic' : 'media', motion: i.motion, opacity: i.opacity, blend: i.blend, effects: i.effects.filter((x) => x.enabled), masks: i.masks };
+        return {
+          ...span(i, e, limit), name: '', lane, ...PLAIN, look,
+          ...(drawn ? { art: { graphic: calm ? { ...i.graphic!, anim: {} } : i.graphic!, ...(i.text ? { text: i.text } : {}), ...(i.shape ? { shape: i.shape } : {}) } } : {}),
+          ...(i.time.interpolation === 'nearest' || limit === undefined ? {} : { smooth: true }),
+        };
+      };
+      scene.layers.push(calm ? layer() : cached(layers, i, lane, e, limit, layer));
+    } else if (heard.has(i.trackId)) {
+      scene.audio!.push(cached(sounds, i, 0, e, limit, () => ({
+        ...span(i, e, limit), gain: i.audio?.gain.keys?.length ? 1 : (i.audio?.gain.value ?? 1), fadeIn: i.audio?.fadeIn ?? 0, fadeOut: i.audio?.fadeOut ?? 0, keepPitch: i.time.keepPitch ?? true,
+        ...(i.audio?.fadeInShape ? { fadeInShape: i.audio.fadeInShape } : {}), ...(i.audio?.fadeOutShape ? { fadeOutShape: i.audio.fadeOutShape } : {}), ...(i.audio?.pitch ? { pitch: i.audio.pitch } : {}),
+        ...workOf(i),
+      })));
+    }
+  }
+  scene.layers.sort((a, b) => a.lane! - b.lane! || a.start - b.start);
+  return scene;
+}

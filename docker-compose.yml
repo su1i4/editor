@@ -1,0 +1,29 @@
+# Для локальной работы: база, очередь, файлы и почта. api, web и worker-media запускаются через pnpm dev.
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_USER: editor, POSTGRES_PASSWORD: editor, POSTGRES_DB: editor }
+    # 5433, чтобы не мешать PostgreSQL, который уже стоит на компьютере
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./deploy/init-test-db.sql:/docker-entrypoint-initdb.d/test.sql:ro
+  mail:
+    image: axllent/mailpit
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+  redis:
+    image: redis:7
+    # Очередь терять нельзя, поэтому при нехватке памяти Redis отказывает, а не выбрасывает ключи.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: ["redis:/data"]
+  files:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment: { MINIO_ROOT_USER: editor, MINIO_ROOT_PASSWORD: editor-local-secret }
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: ["files:/data"]
+volumes:
+  db:
+  redis:
+  files:

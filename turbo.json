@@ -1,0 +1,65 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "tasks": {
+    "build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "dist/**",
+        ".next/**",
+        "!.next/cache/**"
+      ],
+      "env": [
+        "API_URL"
+      ]
+    },
+    "typecheck": {
+      "dependsOn": [
+        "^build"
+      ]
+    },
+    "test": {
+      "dependsOn": [
+        "build"
+      ],
+      "env": [
+        "TEST_DATABASE_URL",
+        "TEST_S3_ACCESS_KEY_ID",
+        "TEST_S3_SECRET_ACCESS_KEY",
+        "REDIS_URL",
+        "S3_ENDPOINT"
+      ],
+      "cache": false
+    },
+    "dev": {
+      "dependsOn": [
+        "^build"
+      ],
+      "cache": false,
+      "persistent": true
+    },
+    "@editor/worker-media#test": {
+      "dependsOn": [
+        "build",
+        "@editor/api#test"
+      ],
+      "env": [
+        "TEST_DATABASE_URL",
+        "CORPUS"
+      ],
+      "cache": false
+    },
+    "@editor/worker-render#test": {
+      "dependsOn": [
+        "build",
+        "@editor/worker-media#test"
+      ],
+      "env": [
+        "TEST_DATABASE_URL",
+        "CHROME_PATH"
+      ],
+      "cache": false
+    }
+  }
+}

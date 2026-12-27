@@ -1,0 +1,32 @@
+@import 'tailwindcss';
+
+/* Фон нейтральный серый: цветной интерфейс рядом с картинкой искажает восприятие цвета (ТЗ, 17.4). */
+@theme {
+  --color-bg: #191919;
+  --color-panel: #232323;
+  --color-raised: #333333;
+  --color-raised-hover: #404040;
+  --color-line: #454545;
+  --color-text: #e6e6e6;
+  --color-muted: #a8a8a8;
+  --color-accent: #f0a83c;
+  --color-accent-hover: #ffbd59;
+  --color-on-accent: #1c1200;
+  --color-good: #7fc98f;
+  --color-bad: #f08a7e;
+  --font-sans: system-ui, 'Segoe UI', Roboto, sans-serif;
+}
+
+@layer base {
+  :root { color-scheme: dark; }
+  body { background: var(--color-bg); color: var(--color-text); font-size: 15px; line-height: 1.5; }
+  button, select, summary { cursor: pointer; }
+  button:disabled { cursor: default; }
+  a, button, input, select, summary { outline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--color-accent); }
+}
+
+/* Доля верхних панелей редактора задаётся перетаскиванием границы. */
+@media (min-width: 64rem) {
+  [data-layout][style] { grid-template-rows: calc(var(--split) * 1%) minmax(0, 1fr); }
+}
