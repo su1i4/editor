@@ -21,12 +21,14 @@ const PLAY = Number(process.env.PLAY ?? 19);
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 const TYPES: Record<string, string> = { '.js': 'text/javascript', '.ts': 'text/javascript', '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.ttf': 'font/ttf' };
+/** Иконка вкладки, как у настоящего сайта. */
+let icon = true;
 const server = createServer((q, r) => {
   r.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   r.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
   const name = path.basename(q.url ?? '/');
-  if (name === 'favicon.ico') return void r.writeHead(204).end();
-  if (!name) return void r.setHeader('content-type', 'text/html').end('<!doctype html><body style="margin:0;background:#111"><canvas width="1920" height="1080" style="width:100vw"></canvas><script type="module" src="/page.js"></script>');
+  if (name === 'favicon.ico') return void (icon ? r.setHeader('content-type', 'image/svg+xml').end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#f0a83c"/><path d="M12 9l12 7-12 7z" fill="#191919"/></svg>') : r.writeHead(204).end());
+  if (!name) return void r.setHeader('content-type', 'text/html').end('<!doctype html><link rel="icon" href="/favicon.ico"><body style="margin:0;background:#111"><canvas width="1920" height="1080" style="width:100vw"></canvas><script type="module" src="/page.js"></script>');
   if (q.method === 'POST' && q.url === '/save/export.mp4') return void q.pipe(createWriteStream(path.join(outDir, 'export.mp4'))).on('finish', () => r.end());
   // Движок просит свои воркеры по имени исходника.
   const file = q.url!.startsWith('/media/') ? path.join(media, name) : path.join(here, name.replace(/\.ts$/, '.js'));
@@ -147,14 +149,15 @@ if (MODE === 'first') {
   // macOS помнит собранные шейдеры между запусками. Стираем: у человека первый раз всегда холодный.
   const cache = platform() === 'darwin' ? execFileSync('getconf', ['DARWIN_USER_CACHE_DIR']).toString().trim() : '';
   for (let i = 0; i < RUNS * 2 + 2; i++) {
-    const idle = i % 2 ? 2500 : 0;
+    const idle = i % 4 < 2 ? 0 : 2500;
+    icon = i % 2 === 1;
     if (cache) for (const d of readdirSync(cache).filter((x) => /chrome|metal/i.test(x))) { if (i < 2) say(`кеш: ${d}`); rmSync(path.join(cache, d), { recursive: true, force: true }); }
     await part(`Первая игра, пауза ${idle}`, () => session(async (call, _browser, page) => {
       const traced = i < 6;
       if (traced) await page.tracing.start({ categories: ['toplevel', 'gpu', 'gpu.dawn', 'media', 'viz', 'devtools.timeline', 'blink.user_timing', 'v8', 'loading', 'cc'] });
       const r = await call('first', { idle, seconds: 3 });
       const show = (x: { dropped: object; places: object; lostPercent: number }) => JSON.stringify([x.dropped, x.places]);
-      say(`пауза ${idle}: первая ${show(r.first)}, вторая ${show(r.second)}`);
+      say(`пауза ${idle}, иконка ${icon ? 'есть' : 'нет'}: первая ${show(r.first)}, вторая ${show(r.second)}`);
       if (traced) for (const l of busy((await page.tracing.stop())!)) console.log(`   ${l}`);
     }));
   }
