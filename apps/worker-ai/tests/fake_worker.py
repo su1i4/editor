@@ -22,4 +22,5 @@ class Fake:
 
 
 worker.providers = lambda c: {"own": Fake}
+worker.preparations = lambda c: {}
 worker.main()

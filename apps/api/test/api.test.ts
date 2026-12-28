@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { CONSENT_VERSION } from '@editor/schema';
 import { DataSource } from 'typeorm';
 import { CleanupService } from '../src/cleanup.service.js';
 import { StorageService } from '../src/media/infra.js';
@@ -231,10 +232,13 @@ test('каждый маршрут закрыт для чужих и без вх�
   const lutId = (await owner.post(`/workspaces/${team}/luts`, { name: 'x', cube: 'LUT_1D_SIZE 2\n0 0 0\n1 1 1' })).body.id;
   const effectPresetId = (await owner.post(`/workspaces/${team}/effect-presets`, { name: 'x', effects: [anEffect] })).body.id;
   const fontId = (await owner.raw(`/workspaces/${team}/fonts`, golos)).body.id;
+  const consentId = (await owner.post(`/workspaces/${team}/ai/consents`, { scope: 'speech', version: CONSENT_VERSION })).body[0].id;
+  const jobId = randomUUID();
+  await sql(`INSERT INTO jobs (id, type, workspace_id, ref_id, status, project_id, created_by, input) VALUES ($1, 'speech', $2, $3, 'queued', $4, $5, '{}')`, [jobId, team, asset, p.id, owner.me.id]);
   const stranger = await signUp();
 
   const ids: Record<string, string> = {
-    workspaceId: team, projectId: p.id, userId: owner.me.id, invitationId: invitation, sessionId: session, assetId: asset, exportId, presetId, lutId, effectPresetId, fontId, family: 'golostext', file: '0',
+    workspaceId: team, projectId: p.id, userId: owner.me.id, invitationId: invitation, sessionId: session, assetId: asset, exportId, presetId, lutId, effectPresetId, fontId, consentId, jobId, family: 'golostext', file: '0',
   };
   /** Маршруты без входа. Новый публичный маршрут надо осознанно дописать сюда. */
   const open = new Set([

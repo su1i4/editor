@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: pip install --break-system-packages pillow pillow-heif
+      - run: pip install --break-system-packages pillow pillow-heif pytest -r apps/worker-ai/requirements.txt
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
@@ -33,6 +33,18 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+  # Настоящая модель в том же образе, что поедет на сервер: русский, кыргызский, три голоса.
+  speech:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - run: docker build -f apps/worker-ai/Dockerfile -t ai . && docker images ai
+      - run: |
+          docker volume create models
+          docker run --rm -v models:/models ai python -c "from pathlib import Path; from worker_ai import models; models.fetch(Path('/models'))"
+          docker run --rm --user root -m 7g -v models:/models -v "$PWD/apps/worker-ai/tests:/app/tests:ro" -e MODELS=/models ai sh -c 'pip install -q pytest && python -m pytest -s -p no:cacheprovider tests'
   # Репетиция сервера: те же команды, что в README и deploy/staging.sh, только вместо R2 стоит SeaweedFS.
   staging:
     runs-on: ubuntu-latest

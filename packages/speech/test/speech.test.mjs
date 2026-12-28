@@ -158,3 +158,12 @@ test('по одному-три слова, чужая реплика отдел�
   assert.deepEqual([cues[0].text.startsWith('Раз'), cues.at(-1).text, cues.at(-1).speaker], [true, 'Да.', 1]);
   assert.deepEqual([s.keywordsOf('Скидка 30 процентов сегодня'), s.keywordsOf('мы едем смотреть водопад Абшыр-Ата'), s.keywordsOf('ну да')], [[1], [4], []]);
 });
+
+test('монтаж не склеивает абзацы одного голоса', () => {
+  const tr = speak('раз два. | | три четыре. | | пять шесть.');
+  const p = project(tr);
+  const lines = () => { const w = p.said(); return s.paragraphsOf(w).map((x) => w.slice(x.from, x.to).map((y) => y.text).join(' ')); };
+  assert.deepEqual(lines(), ['раз два.', 'три четыре.', 'пять шесть.']);
+  p.run(t.moveRange, { ...s.spanOf(p.said(), 4, 6, p.seq()), at: 0, trackIds: [p.by('A1')], keep: [p.by('A2')] });
+  assert.deepEqual(lines(), ['пять шесть.', 'раз два.', 'три четыре.']);
+});

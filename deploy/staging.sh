@@ -11,7 +11,9 @@ if [ -n "$(compose ps -q db)" ]; then
   mkdir -p deploy/backups
   compose exec -T db pg_dump -U editor -Fc editor > "deploy/backups/$(date +%Y%m%d-%H%M%S).dump"
 fi
-compose up -d --wait --remove-orphans api web worker-media worker-render
+services=(api web worker-media worker-render)
+if grep -q '^COMPOSE_PROFILES=.*ai' deploy/.env.staging; then services+=(worker-ai); else compose --profile ai rm -sf worker-ai; fi
+compose up -d --wait --remove-orphans "${services[@]}"
 # Создаёт бакет, если его нет, и разрешает сайту отправлять в него файлы.
 compose run --rm --no-deps api node dist/src/storage-setup.js
 compose ps

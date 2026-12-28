@@ -2,13 +2,13 @@ import type { Sequence, SpeechWord, Tick, Transcript } from '@editor/schema';
 import { heardItems, placeOf, spokenBy, type Span } from '@editor/checks';
 import { endOf } from '@editor/timeline';
 
-/** Слово на таймлайне. from и to в тиках секвенции, index: каким по счёту оно было в расшифровке файла. */
-export type Said = SpeechWord & { itemId: string; mediaRefId: string; index: number };
+/** Слово на таймлайне. from и to в тиках секвенции, index: каким по счёту оно было в расшифровке файла, lull: сколько перед ним молчали в записи. */
+export type Said = SpeechWord & { itemId: string; mediaRefId: string; index: number; lull: Tick };
 export type Transcripts = Readonly<Record<string, Transcript>>;
 export const SECOND = 240_000;
 
-const numbered = new WeakMap<Transcript, (SpeechWord & { index: number })[]>();
-const withIndex = (t: Transcript) => numbered.get(t) ?? numbered.set(t, t.words.map((w, index) => ({ ...w, index }))).get(t)!;
+const numbered = new WeakMap<Transcript, (SpeechWord & Pick<Said, 'index' | 'lull'>)[]>();
+const withIndex = (t: Transcript) => numbered.get(t) ?? numbered.set(t, t.words.map((w, index) => ({ ...w, index, lull: index ? w.from - t.words[index - 1]!.to : 0 }))).get(t)!;
 
 /** Всё, что говорят в ролике, по порядку. Слышно ровно то, что слышит зритель: выключенные дорожки не в счёт. */
 export function saidOn(seq: Sequence, transcripts: Transcripts): Said[] {
@@ -64,15 +64,18 @@ export function voiceOn(seq: Sequence, transcripts: Transcripts): Span[] {
 export type Paragraph = { from: number; to: number; speaker: number; start: Tick; end: Tick };
 export const endsSentence = (text: string) => /[.!?…]["»”')\]]*$/u.test(text);
 
-/** TX-30. Новый абзац: сменился говорящий, долгая пауза или длинный абзац дошёл до конца предложения. */
+/**
+ * TX-30. Новый абзац: сменился говорящий, долгая пауза или длинный абзац дошёл до конца предложения.
+ * Монтаж абзацы не склеивает: пауза считается и та, что была в записи, а переставленный кусок остаётся отдельным.
+ */
 export function paragraphsOf(words: readonly Said[], o: { pause?: Tick; long?: number } = {}): Paragraph[] {
   const { pause = 1.5 * SECOND, long = 60 } = o;
   const out: Paragraph[] = [];
   let from = 0;
   for (let n = 1; n <= words.length; n++) {
     const [a, b] = [words[n - 1]!, words[n]];
-    const gap = b ? b.from - a.to : 0;
-    const stop = !b || b.speaker !== a.speaker || b.mediaRefId !== a.mediaRefId || gap > 2 * pause || (endsSentence(a.text) && (gap > pause || n - from >= long)) || n - from >= long * 4;
+    const gap = b ? Math.max(b.from - a.to, b.lull) : 0;
+    const stop = !b || b.speaker !== a.speaker || b.mediaRefId !== a.mediaRefId || b.index <= a.index || gap > 2 * pause || (endsSentence(a.text) && (gap > pause || n - from >= long)) || n - from >= long * 4;
     if (!stop) continue;
     out.push({ from, to: n, speaker: a.speaker, start: words[from]!.from, end: Math.max(...words.slice(from, n).map((w) => w.to)) });
     from = n;

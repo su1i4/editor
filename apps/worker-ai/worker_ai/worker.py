@@ -36,11 +36,7 @@ def providers(c: Config) -> dict[str, Callable[[], SpeechProvider]]:
 
         own = GigaAM(c.models, c.threads)
 
-        def ready() -> SpeechProvider:
-            models.fetch(c.models)
-            return own
-
-        out["own"] = ready
+        out["own"] = lambda: own
     if c.scribe_key:
         from .providers.scribe import Scribe
 
@@ -49,10 +45,16 @@ def providers(c: Config) -> dict[str, Callable[[], SpeechProvider]]:
     return out
 
 
+def preparations(c: Config) -> dict[str, Callable[[], object]]:
+    """Что нужно сделать до первой задачи. Пока веса качаются, сайт этого поставщика не предлагает."""
+    return {"own": lambda: models.fetch(c.models)} if c.own else {}
+
+
 class SpeechWorker:
-    def __init__(self, store: Store, makers: dict[str, Callable[[], SpeechProvider]], redis_url: str):
+    def __init__(self, store: Store, makers: dict[str, Callable[[], SpeechProvider]], redis_url: str, prepare: dict[str, Callable[[], object]] | None = None):
         self.store = store
         self.makers = makers
+        self.prepare = dict(prepare or {})
         self.redis_url = redis_url
         self.stopping = threading.Event()
 
@@ -120,10 +122,23 @@ class SpeechWorker:
         """Сайт показывает кнопки по этой отметке: воркера нет, значит и кнопка честно говорит, что сервис не работает."""
         while True:
             try:
-                await asyncio.to_thread(self.store.alive, sorted(self.makers))
+                await asyncio.to_thread(self.store.alive, sorted(set(self.makers) - set(self.prepare)))
             except Exception as e:  # noqa: BLE001
                 log.error("база: %s", e)
             await asyncio.sleep(20)
+
+    async def get_ready(self) -> None:
+        while self.prepare:
+            for name, f in list(self.prepare.items()):
+                try:
+                    await asyncio.to_thread(f)
+                    del self.prepare[name]
+                    log.info("готов: %s", name)
+                    await asyncio.to_thread(self.store.alive, sorted(set(self.makers) - set(self.prepare)))
+                except Exception as e:  # noqa: BLE001
+                    log.error("%s не готов, повторю через минуту: %s", name, e)
+            if self.prepare:
+                await asyncio.sleep(60)
 
     async def run(self) -> None:
         loop = asyncio.get_running_loop()
@@ -134,11 +149,13 @@ class SpeechWorker:
         worker.on("error", lambda e, *_: log.error("очередь: %s", e))
         beat = asyncio.create_task(self.alive())
         log.info("worker-ai запущен, умеет: %s", ", ".join(sorted(self.makers)) or "ничего, проверьте настройки")
+        ready = asyncio.create_task(self.get_ready())
         await end.wait()
         self.stopping.set()
         beat.cancel()
+        ready.cancel()
         await worker.close()
-        await asyncio.gather(beat, return_exceptions=True)
+        await asyncio.gather(beat, ready, return_exceptions=True)
         await asyncio.to_thread(self.store.asleep)
 
 
@@ -152,4 +169,4 @@ def main() -> None:
     # Ключи остаются в настройках: программы, которые мы запускаем, и библиотеки их в окружении не увидят.
     for k in ("ELEVENLABS_API_KEY", "S3_SECRET_ACCESS_KEY", "DATABASE_URL"):
         os.environ.pop(k, None)
-    asyncio.run(SpeechWorker(Store(c), providers(c), c.redis).run())
+    asyncio.run(SpeechWorker(Store(c), providers(c), c.redis, preparations(c)).run())

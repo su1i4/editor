@@ -1,0 +1,1 @@
+`speech.flac`: четыре фразы из набора FLEURS (Google, лицензия CC BY 4.0, https://huggingface.co/datasets/google/fleurs), три на русском и одна на кыргызском, склеены с паузами. Нужны проверке настоящей модели.

@@ -28,7 +28,7 @@ def test_no_audio(tmp_path):
 
 
 @pytest.mark.skipif(not MODELS, reason="нет весов")
-def test_three_languages_and_two_voices(tmp_path):
+def test_two_languages_and_voices(tmp_path):
     from worker_ai.providers import Request
     from worker_ai.providers.gigaam import GigaAM
 
@@ -37,4 +37,9 @@ def test_three_languages_and_two_voices(tmp_path):
     t = model.transcribe(Request(decode(SPEECH, tmp_path / "a.raw"), "auto", True, steps.append))
     print([(round(w.start, 2), round(w.end, 2), w.text, w.speaker, w.extra) for w in t.words])
     assert steps == sorted(steps) and steps[-1] < 1
-    assert len(t.words) > 20
+    text = " ".join(w.text for w in t.words).lower()
+    for piece in ("находка также позволяет", "далее к северу", "семейные пляжи", "бала багып"):
+        assert piece in text, piece
+    assert len({w.speaker for w in t.words}) >= 2
+    assert all(a.start <= b.start for a, b in zip(t.words, t.words[1:]))
+    assert t.words[0].start == pytest.approx(1.5, abs=0.4), "слово стоит там, где звучит"
