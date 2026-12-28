@@ -1,7 +1,7 @@
 import { captionRules, checkMontage, heardItems, safeZone, type Problem } from '@editor/checks';
 import { fromDb, ROLE_TARGET, SPEECH_LANGUAGES, type AgentOp, type ProjectDoc, type Sequence, type SpeechLanguage, type Tick } from '@editor/schema';
 import { backgroundTracks, captionsFrom, captionSteps, captionTracks, fillersOf, findWords, pausesOf, saidOn, spanOf, spansOfWords, union, type Said, type Step } from '@editor/speech';
-import { CommandError, COMMANDS, endOf, execute, subjectsFor } from '@editor/timeline';
+import { CommandError, COMMANDS, endOf, execute, printOf, subjectsFor } from '@editor/timeline';
 import { z } from 'zod';
 import { looksText } from './catalog.js';
 import { compare, filmEnd } from './changes.js';
@@ -59,6 +59,7 @@ export function perform(s: Session, steps: { id: string; args: unknown }[], labe
   const d = compare(s.doc, doc, id);
   s.doc = doc;
   s.state.ops.push(...made);
+  s.state.print = printOf(s.world.base, doc, id);
   s.state.labels.push(label);
   s.refs.learn(doc, id);
   const fresh = d.touched.slice(0, 40).map((i) => s.refs.short(i, 'c')).join(', ');

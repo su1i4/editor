@@ -132,16 +132,30 @@ test('пять отказов подряд останавливают, беск�
   assert.equal(calm.seen.length, 60);
 });
 
-test('проект изменили, пока агент ждал: годные правки повторяются, о пропавших сказано', async () => {
+test('проект изменили, пока агент ждал: чужая правка рядом не мешает, а сдвинутый монтаж снимает правки', async () => {
+  const cut = { edit: { label: 'вырезал', ops: [{ id: 'timeline.removeRange', args: { from: '2s', to: '3s', trackIds: ['V1', 'A1'], ripple: true } }] } };
+  // Человек сделал тише другой клип: вырезание ложится туда же.
   const p = project();
-  const one = await go(p, p.world('x'), script({ edit: { label: 'тише', ops: [{ id: 'timeline.setGain', args: { ids: ['c2'], gain: 0.5 } }] } }, { edit: { label: 'маркер', ops: [{ id: 'timeline.addTrack', args: { kind: 'video' } }] } }, { ask_user: { text: '?' } }).think);
-  p.run(t.unlinkItems, { ids: [p.lane('A1')[0].id, p.lane('V1')[0].id] });
-  p.run(t.removeItems, { ids: [p.lane('A1')[0].id], ripple: false });
-  const { think, seen } = script({ finish: { text: 'ok' } });
-  const two = await go(p, p.world('x'), think, { state: { ...one.s.state, answer: 'да' } });
-  assert.match(JSON.stringify(seen[0].messages), /1 ваших правок больше не ложатся/);
+  const one = await go(p, p.world('x'), script(cut, { ask_user: { text: '?' } }).think);
+  p.run(t.setGain, { ids: [p.lane('A1')[0].id], gain: 0.7 });
+  const calm = script({ finish: { text: 'ok' } });
+  const two = await go(p, p.world('x'), calm.think, { state: { ...one.s.state, answer: 'да' } });
+  assert.doesNotMatch(JSON.stringify(calm.seen[0].messages), /сняты/);
   assert.equal(two.result.batch.ops.length, 1);
-  replay(p.doc, two.result.batch);
+  const after = replay(p.doc, two.result.batch);
+  assert.equal(t.printOf(p.doc, after, p.doc.sequenceOrder[0]), two.result.batch.print);
+  // Человек сдвинул монтаж: команда прошла бы, но вырезала бы другие слова.
+  const q = project();
+  const three = await go(q, q.world('x'), script(cut, { ask_user: { text: '?' } }).think);
+  q.run(t.insertGap ?? t.removeRange, { at: 0, from: 0, to: 240_000, duration: 240_000, trackIds: [q.lane('V1')[0].trackId, q.lane('A1')[0].trackId], ripple: true });
+  const { think, seen } = script({ finish: { text: 'ok' } });
+  // Просьбу продолжили после сдачи: у каждого вызова в разговоре есть ответ, иначе поставщик его не примет.
+  const over = await go(q, q.world('x'), script({ finish: { text: 'раз' } }).think);
+  const all = over.s.state.messages.flatMap((m) => m.content);
+  assert.deepEqual(all.filter((b) => b.type === 'call').map((b) => b.call.id), all.filter((b) => b.type === 'result').map((b) => b.id));
+  const four = await go(q, q.world('x'), think, { state: { ...three.s.state, answer: 'да' } });
+  assert.match(JSON.stringify(seen[0].messages), /ваши правки \(1\) сняты/);
+  assert.equal(four.result.batch, null);
 });
 
 test('готовые инструменты: субтитры, кадр 9:16, звук, фразы keep и move', async () => {

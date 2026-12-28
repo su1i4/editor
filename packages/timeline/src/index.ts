@@ -38,3 +38,4 @@ const isCommand = (x: unknown): x is Command => typeof x === 'object' && x !== n
 export const COMMANDS: ReadonlyMap<string, Command> = new Map(
   [library, edit, grade, structure, insert, mix, properties, reframe, sound, time, titles, transitions].flatMap((m) => Object.values(m) as unknown[]).filter(isCommand).map((c) => [c.id, c]),
 );
+export * from './fit.js';

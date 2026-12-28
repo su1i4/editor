@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { op } from '@/entities/document';
 import { useSpeech, useTranscripts } from '@/entities/speech';
+import { useAiHidden } from '@/entities/assistant';
 import { useEditor, useSequence, type EditorSession } from '@/features/editor';
 import { SpeechJobs, TranscribeDialog, useSpeakable } from '@/features/speech';
 import { Button, Menu, Spinner } from '@/shared/ui';
@@ -20,6 +21,7 @@ export function TranscriptPanel({ project, readOnly }: { project: Project; readO
   const t = useTranslations('transcript');
   const s = useEditor();
   const { doc, sequence } = useSequence();
+  const hidden = useAiHidden(project.workspaceId);
   const speech = useSpeech(project.id);
   const { transcripts, loading } = useTranscripts(speech.data, doc.mediaRefs);
   const words = useMemo(() => saidOn(sequence, transcripts), [sequence, transcripts]);
@@ -122,7 +124,7 @@ export function TranscriptPanel({ project, readOnly }: { project: Project; readO
           {query.trim() && <button type="button" className="text-sm text-muted tabular-nums hover:text-text" onClick={() => go(hit + 1)} title={t('next')}>{hits.length ? `${hit + 1}/${hits.length}` : t('nothing')}</button>}
           {!readOnly && <Button className="min-h-8 px-2.5 text-sm" disabled={!words.length} onClick={() => setDialog('pauses')}>{t('pauses')}</Button>}
           {!readOnly && <Button className="min-h-8 px-2.5 text-sm" disabled={!words.length} onClick={() => setDialog('fillers')}>{t('fillers')}</Button>}
-          {!readOnly && <Menu label={t('menu')} items={[{ label: t(files.length ? 'more' : 'again'), onSelect: () => setDialog('transcribe') }]} />}
+          {!readOnly && !hidden && <Menu label={t('menu')} items={[{ label: t(files.length ? 'more' : 'again'), onSelect: () => setDialog('transcribe') }]} />}
         </div>
       )}
       <SpeechJobs project={project} refs={doc.mediaRefs} readOnly={readOnly} />
@@ -130,7 +132,7 @@ export function TranscriptPanel({ project, readOnly }: { project: Project; readO
         speech.isPending || loading ? <Spinner label={t('loading')} /> : (
           <div className="grid flex-1 content-center justify-items-center gap-3 p-6 text-center">
             <p className="max-w-sm text-sm text-muted">{t(all.length ? 'empty' : 'noMedia')}</p>
-            {!readOnly && all.length > 0 && <Button variant="primary" onClick={() => setDialog('transcribe')}>{t('transcribe')}</Button>}
+            {!readOnly && !hidden && all.length > 0 && <Button variant="primary" onClick={() => setDialog('transcribe')}>{t('transcribe')}</Button>}
           </div>
         )
       ) : (

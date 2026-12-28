@@ -5,6 +5,7 @@ import { formatSrt, formatTimecode, formatVtt, defaultCaptionStyle, parseCaption
 import { addCaptionTrack, editCaption, mergeCaptions, removeItems, removeTrack, setCaptionTrack, splitCaption, endOf, trimItems, updateTrack } from '@editor/timeline';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAiHidden } from '@/entities/assistant';
 import { useEditor, useEditorState, useSequence, type EditorSession } from '@/features/editor';
 import { Button, FormError, Menu } from '@/shared/ui';
 import { AutoCaptions } from './auto';
@@ -27,6 +28,7 @@ export function saveCaptions(s: EditorSession, track: Track, kind: 'srt' | 'vtt'
 /** Субтитры (TX-21, TX-24): дорожки по языкам, список реплик, вид, файлы SRT и VTT. */
 export function Captions({ project, readOnly }: { project: Project; readOnly: boolean }) {
   const { workspaceId } = project;
+  const hidden = useAiHidden(workspaceId);
   const [auto, setAuto] = useState(false);
   const t = useTranslations('titles');
   const locale = useLocale();
@@ -63,7 +65,7 @@ export function Captions({ project, readOnly }: { project: Project; readOnly: bo
     return (
       <div className="grid h-full content-center justify-items-center gap-3 p-6 text-center">
         <p className="text-sm text-muted">{t('noCaptions')}</p>
-        {!readOnly && <Button variant="primary" onClick={() => setAuto(true)}>{t('autoCaptions')}</Button>}
+        {!readOnly && !hidden && <Button variant="primary" onClick={() => setAuto(true)}>{t('autoCaptions')}</Button>}
         {!readOnly && <Button onClick={() => add('ru')}>{t('newCaptions')}</Button>}
         <AutoCaptions project={project} open={auto} onClose={() => setAuto(false)} onMade={setChosen} />
         {file}
@@ -78,7 +80,7 @@ export function Captions({ project, readOnly }: { project: Project; readOnly: bo
         <button type="button" aria-pressed={look} onClick={() => setLook(!look)} className="h-8 rounded px-2.5 text-sm text-muted hover:bg-raised aria-pressed:bg-raised aria-pressed:text-text">{t('captionLook')}</button>
         <span className="flex-1" />
         <Menu label={t('captionMenu')} items={[
-          ...(readOnly ? [] : [{ label: t('autoCaptions'), onSelect: () => setAuto(true) }, { label: t('importCaptions'), onSelect: () => input.current!.click() }]),
+          ...(readOnly || hidden ? [] : [{ label: t('autoCaptions'), onSelect: () => setAuto(true) }]), ...(readOnly ? [] : [{ label: t('importCaptions'), onSelect: () => input.current!.click() }]),
           { label: t('saveSrt'), onSelect: () => saveCaptions(s, track, 'srt') }, { label: t('saveVtt'), onSelect: () => saveCaptions(s, track, 'vtt') },
           ...(readOnly ? [] : [
             ...LANGUAGES.filter((l) => !tracks.some((x) => x.language === l)).slice(0, 4).map((l) => ({ label: t('addLanguage', { name: nameOf(l) }), onSelect: () => add(l) })),

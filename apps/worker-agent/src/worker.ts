@@ -1,5 +1,5 @@
 import { LIMITS, openSession, PROMPT_VERSION, resultOf, step, type Final, type State, type StepResult } from '@editor/agent';
-import { charge, Embedder, mayUseMaterial, refund, spaceSettings, type Query } from '@editor/ai-store';
+import { charge, Embedder, mayUseMaterial, refund, serviceCan, spaceSettings, type Query } from '@editor/ai-store';
 import { AGENT_QUEUE, CONSENT_VERSION, DESCRIBE_QUEUE, FRAMES_QUEUE, SHOTS_QUEUE, SPEECH_QUEUE, type RunError, type RunJob } from '@editor/schema';
 import type { Storage } from '@editor/storage';
 import { Queue, Worker } from 'bullmq';
@@ -26,7 +26,7 @@ export function startAgentWorker(o: AgentWorkerOptions) {
   const shutdown = new AbortController();
   const wrap = (c: Pool | PoolClient): Query => async (sql, params) => (await c.query(sql, params)).rows as never;
   const q = wrap(db);
-  const embedder = new Embedder(o.redisUrl);
+  const embedder = new Embedder(o.redisUrl, async () => (await serviceCan(q, 'search')).length > 0);
   const connection = { url: o.redisUrl, maxRetriesPerRequest: null };
   const quick = { connection: { url: o.redisUrl, enableOfflineQueue: false, maxRetriesPerRequest: 1 } };
   const queues = Object.fromEntries([AGENT_QUEUE, SPEECH_QUEUE, SHOTS_QUEUE, FRAMES_QUEUE].map((n) => { const x = new Queue(n, quick); x.on('error', () => {}); return [n, x]; })) as Record<string, Queue>;

@@ -36,6 +36,8 @@ test('кадр 9:16 идёт за лицом, не выходит за край,
   assert.ok(i.motion.x.keys.length < 30, `ключей ${i.motion.x.keys.length}: их ещё править руками`);
   const [x, k] = [i.motion.x.keys, S / 8];
   for (let n = 0; n < 4 * S - k; n += k) assert.ok(Math.abs(xAt(i, n + k) - xAt(i, n)) / w <= 0.4 / 8 + 0.004, 'без рывков');
+  const pace = Array.from({ length: 8 }, (_, n) => (seen((1 + n * 0.25 + 0.25) * S) - seen((1 + n * 0.25) * S)) * 4);
+  assert.ok(Math.max(...pace) - Math.min(...pace) < 0.02, `человек идёт ровно, и кадр идёт ровно: ${pace.map((v) => v.toFixed(3))}`);
   assert.ok(x.every((q) => q.v <= w / 2 + 1e-9 && q.v >= 1 - w / 2 - 1e-9));
 });
 

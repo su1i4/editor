@@ -10,6 +10,7 @@ import { DocumentStore, useDocument, useSaveState, type Loaded } from '@/entitie
 import { loadFont } from '@/entities/font';
 import { loadLut } from '@/entities/look';
 import { useProject, useProjectDocument } from '@/entities/project';
+import { ModeSwitch } from '@/widgets/assistant/mode';
 import { EditorProvider, EditorSession, installHotkeys, useEditor, useEditorState, type Panel } from '@/features/editor';
 import { exportsBusy, refreshSources } from '@/features/export';
 import { useUploads } from '@/features/upload';
@@ -126,6 +127,7 @@ function Workspace({ project, readOnly }: { project: Project; readOnly: boolean 
         {project.state === 'trash' ? <p className="text-sm text-accent">{p('inTrash')}</p> : readOnly ? <p className="text-sm text-muted">{t('readOnly')}</p> : (
           <p role="status" className={`text-sm ${save === 'offline' ? 'text-accent' : 'text-muted'}`}>{t(`save.${save}`)}</p>
         )}
+        {!readOnly && <ModeSwitch project={project} />}
         <button type="button" className="text-sm text-muted hover:text-text hover:underline max-sm:hidden" onClick={() => s.ui.setState({ dialog: { kind: 'history' } })}>{t('history')}</button>
         <button type="button" className="text-sm text-muted hover:text-text hover:underline max-sm:hidden" onClick={() => s.ui.setState({ dialog: { kind: 'keys' } })}>{t('keys.keys')}</button>
         <ExportButton projectId={project.id} readOnly={readOnly} />

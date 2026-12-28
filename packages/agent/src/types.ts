@@ -51,6 +51,8 @@ export type State = {
   messages: Message[];
   refs: [string, string][];
   ops: AgentOp[];
+  /** Отпечаток сделанного: по нему видно, что проект изменился под правками. */
+  print?: string;
   /** Вызовы последнего ответа, которые ещё ждут результата. */
   pending: Call[];
   plan: { text: string; done: boolean }[];

@@ -17,7 +17,7 @@ import { wakeOnGesture } from './wake';
 export const TOOLS = ['select', 'forward', 'ripple', 'roll', 'rate', 'razor', 'slip', 'slide'] as const;
 export type Tool = (typeof TOOLS)[number];
 /** Что показано в левой верхней панели рядом с Program. */
-export const SIDES = ['source', 'props', 'titles', 'text', 'captions', 'effects', 'color', 'mixer', 'scopes', 'checks'] as const;
+export const SIDES = ['assistant', 'source', 'props', 'titles', 'text', 'captions', 'effects', 'color', 'mixer', 'scopes', 'checks'] as const;
 export type Vision = { kind: 'mask' | 'points' | 'faces' | 'person' | 'camera'; itemId: string; maskId?: string; done: number; total: number; stop: () => void; live?: { t: Tick; plane?: readonly number[]; spots?: number[] } };
 export type Side = (typeof SIDES)[number];
 export type Panel = 'library' | 'source' | 'program' | 'timeline';
@@ -228,6 +228,17 @@ export class EditorSession {
     }
   }
 
+  /** «До» и «После» правки помощника: монитор и таймлайн показывают результат, документ прежний. null: снова как есть. */
+  private comparing = false;
+  showDraft(draft: ProjectDoc | null): void {
+    this.comparing = draft !== null;
+    if (draft === null && this.state.draft === null) return;
+    this.ui.setState({ draft });
+    if (draft) void this.ready(draft);
+    const scene = draft ? this.sceneOf(draft) : this.compiled?.scene;
+    if (scene) this.program?.setScene(scene);
+  }
+
   // ---------- плееры ----------
 
   attach(which: 'program' | 'source', canvas: HTMLCanvasElement): () => void {
@@ -338,6 +349,8 @@ export class EditorSession {
   }
 
   private documentChanged(): void {
+    // Правят сам документ: показывать поверх него черновик помощника уже нельзя.
+    if (this.comparing) { this.comparing = false; this.ui.setState({ draft: null }); this.compiled = null; }
     void this.ready();
     const { document } = this.doc;
     const { sequenceId, selection, source } = this.state;

@@ -6,6 +6,8 @@ import { startAgentWorker } from './worker.js';
 const { DATABASE_URL, REDIS_URL = 'redis://localhost:6379', AGENT_CONCURRENCY = '50' } = process.env;
 if (!DATABASE_URL) throw new Error('Не задана переменная DATABASE_URL');
 
+// Замечания библиотеки о схемах одинаковы на каждый запрос, в журнале от них только шум.
+(globalThis as { AI_SDK_LOG_WARNINGS?: boolean }).AI_SDK_LOG_WARNINGS = false;
 const db = new Pool({ connectionString: DATABASE_URL, max: 10 });
 db.on('error', (e) => console.error('база:', e.message));
 const models = new Models({ env: process.env, log: console.log });

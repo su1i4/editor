@@ -213,12 +213,17 @@ class SpeechWorker:
                 log.error("поиск: %s", e)
             await asyncio.sleep(0.01 if more else 2)
 
+    def tell(self) -> None:
+        self.store.alive(sorted(set(self.makers) - set(self.prepare)))
+        self.store.alive(["shots"], "shots")
+        if self.embedder and "search" not in self.prepare:
+            self.store.alive(["query"], "search")
+
     async def alive(self) -> None:
         """Сайт показывает кнопки по этой отметке: воркера нет, значит и кнопка честно говорит, что сервис не работает."""
         while True:
             try:
-                await asyncio.to_thread(self.store.alive, sorted(set(self.makers) - set(self.prepare)))
-                await asyncio.to_thread(self.store.alive, ["shots"], "shots")
+                await asyncio.to_thread(self.tell)
             except Exception as e:  # noqa: BLE001
                 log.error("база: %s", e)
             await asyncio.sleep(20)
@@ -230,7 +235,7 @@ class SpeechWorker:
                     await asyncio.to_thread(f)
                     del self.prepare[name]
                     log.info("готов: %s", name)
-                    await asyncio.to_thread(self.store.alive, sorted(set(self.makers) - set(self.prepare)))
+                    await asyncio.to_thread(self.tell)
                 except Exception as e:  # noqa: BLE001
                     log.error("%s не готов, повторю через минуту: %s", name, e)
             if self.prepare:

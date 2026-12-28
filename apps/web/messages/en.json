@@ -103,13 +103,15 @@
     "revoke": "Sign out",
     "unknownDevice": "Unknown device",
     "consents": "AI permissions",
-    "consentsHint": "AI buttons ask for permission the first time. You can take it back here: finished transcripts stay.",
+    "consentsHint": "AI buttons ask for permission the first time. You can take it back here. The assistant then stops, and descriptions, frames and detected shots are deleted. Speech transcripts stay.",
     "noConsents": "You have not allowed anything",
     "consentGiven": "Allowed {when}",
     "consentRevoke": "Take back",
     "consentScope": {
       "speech": "Speech to text on our server",
-      "speech_external": "Speech to text through ElevenLabs"
+      "speech_external": "Speech to text through ElevenLabs",
+      "analysis": "Finding shots and faces on our server",
+      "material": "Sending transcripts, descriptions and frames to AI models"
     }
   },
   "workspace": {
@@ -140,7 +142,12 @@
     },
     "acceptTitle": "Invitation",
     "acceptText": "You have been invited to work together.",
-    "accept": "Accept invitation"
+    "accept": "Accept invitation",
+    "ai": "AI",
+    "aiShown": "Show AI features",
+    "aiShownHint": "Turn this off and nobody in this workspace will see AI buttons. Editing does not depend on it.",
+    "aiCap": "Credits per month, at most",
+    "aiCapHint": "Empty: no limit"
   },
   "errors": {
     "VALIDATION": "Check the fields and try again",
@@ -176,8 +183,13 @@
     "TOO_MANY": "The limit is reached. Delete some and try again",
     "FONT_INVALID": "This is not a font or the file is damaged. TTF, OTF, WOFF and WOFF2 will do",
     "FONT_UNAVAILABLE": "The font cannot be downloaded right now. Try again later",
-    "AI_DISABLED": "The transcription service is not running right now. The rest of the editor does not depend on it.",
-    "CONSENT_REQUIRED": "Allow speech processing first"
+    "AI_DISABLED": "The AI service is not running right now. The rest of the editor does not depend on it.",
+    "CONSENT_REQUIRED": "Give permission first",
+    "AI_OFF": "AI is off in this project",
+    "CREDITS_EXHAUSTED": "Not enough credits",
+    "AI_LIMIT": "The service has used up its AI budget for today. Try again tomorrow.",
+    "RUN_BUSY": "The assistant is busy with this or another request",
+    "PRICE_CHANGED": "The price has changed. Reload the page."
   },
   "media": {
     "title": "Media",
@@ -399,7 +411,8 @@
       "needBeats": "Find the beats first: select the music clip, type “Music”",
       "sequenceCopied": "Sequence copied. You can paste it into any project in this workspace.",
       "noSequence": "Copy a sequence first",
-      "otherWorkspace": "This sequence is from another workspace, its files are not here"
+      "otherWorkspace": "This sequence is from another workspace, its files are not here",
+      "cutsFound": "Cuts found: {count}"
     },
     "mismatch": {
       "title": "Different lengths",
@@ -632,7 +645,9 @@
       "insertSequence": "Insert sequence",
       "removeRanges": "Cutting ranges",
       "moveRange": "Moving a piece",
-      "nameVoices": "Speaker names"
+      "nameVoices": "Speaker names",
+      "reframe": "Reframe",
+      "splitAt": "Split at cuts"
     },
     "close": "Close",
     "adjustment": "Adjustment layer",
@@ -679,7 +694,9 @@
     "duplicateSequence": "Duplicate sequence",
     "copySequence": "Copy sequence",
     "pasteSequence": "Paste sequence",
-    "copyName": "{name}, copy"
+    "copyName": "{name}, copy",
+    "findCuts": "Find cuts in the clip…",
+    "otherFrame": "Make in another format…"
   },
   "export": {
     "title": "Export",
@@ -985,7 +1002,8 @@
       "color": "Color",
       "mixer": "Mixer",
       "checks": "Check",
-      "text": "Text"
+      "text": "Text",
+      "assistant": "AI"
     },
     "scopes": {
       "waveform": "Waveform",
@@ -2131,7 +2149,9 @@
     "speakers": "Tell voices apart",
     "consent": {
       "speech": "Our server will process the sound of the selected files. It does not leave the server and is not used for training. You can take this back in settings.",
-      "speech_external": "The sound of the selected files will go to ElevenLabs (USA). It returns text, word times and voice numbers. Pictures and file names are not sent. You can take permission back in settings, but what was sent cannot be recalled."
+      "speech_external": "The sound of the selected files will go to ElevenLabs (USA). It returns text, word times and voice numbers. Pictures and file names are not sent. You can take permission back in settings, but what was sent cannot be recalled.",
+      "analysis": "Our server finds the shots, faces and sounds in the file. Nothing leaves it.",
+      "material": "Transcripts, descriptions and single frames go to AI models."
     },
     "off": "The transcription service is not running right now. Editing, titles, manual captions and export do not depend on it.",
     "start": "Transcribe",
@@ -2191,5 +2211,199 @@
     "cut": "Cut",
     "pausesDone": "Pauses removed: {count}",
     "fillersDone": "Filler words removed: {count}"
+  },
+  "assistant": {
+    "mode": "AI mode",
+    "modes": {
+      "off": "No AI",
+      "assist": "Assistant"
+    },
+    "no": "No thanks",
+    "go": "Continue",
+    "close": "Close",
+    "menu": "Conversations",
+    "newThread": "New conversation",
+    "pages": {
+      "talk": "Chat",
+      "material": "Footage",
+      "memory": "Rules"
+    },
+    "credits": "Credits: {count}",
+    "creditsHint": "Charged only for finished work",
+    "hello": "Write what to do with the video. Small edits are made right away, big ones are shown first. Any edit can be undone with Ctrl+Z.",
+    "examples": {
+      "pauses": "Remove pauses and “um”",
+      "captions": "Make the captions bigger",
+      "transition": "I don’t like this transition, replace it",
+      "price": "Where do they talk about the price?"
+    },
+    "off": "The assistant is not running right now. Editing, titles, captions and export do not depend on it.",
+    "about": "Applies to:",
+    "aboutClips": "selected clips: {count}",
+    "aboutPlayhead": "playhead position",
+    "guard": "Protect selection",
+    "guarded": "Protected clips: {count} ×",
+    "ask": "Request",
+    "placeholder": "What should I do?",
+    "quality": "Quality",
+    "qualities": {
+      "fast": "Fast, {count} cr.",
+      "careful": "Careful, {count} cr."
+    },
+    "send": "Send",
+    "noCredits": "Credits needed: {need}, left: {left}",
+    "overCap": "Monthly workspace limit: {cap}. This request needs {need}.",
+    "queued": "In queue",
+    "thinking": "Thinking",
+    "stop": "Stop",
+    "wait": {
+      "question": "I need your answer",
+      "price": "I need your approval",
+      "job": "Waiting for the footage to be processed",
+      "provider": "The model service is not responding, trying again"
+    },
+    "doing": {
+      "read_project": "Looking at project files",
+      "read_timeline": "Reading the timeline",
+      "read_material": "Reading the footage",
+      "search": "Searching the footage",
+      "look": "Looking at frames",
+      "read_history": "Checking past decisions",
+      "read_styles": "Choosing a look",
+      "write_plan": "Making a plan",
+      "edit": "Editing the timeline",
+      "cut_by_text": "Cutting by words",
+      "remove_pauses": "Removing pauses",
+      "make_captions": "Making captions",
+      "reframe": "Reframing",
+      "mix_audio": "Mixing audio",
+      "apply_look": "Applying the look",
+      "check": "Checking",
+      "finish": "Checking"
+    },
+    "answer": "Your answer",
+    "bigPrice": "This is a big job for the main model. The price, including what is already spent, is {count} credits.",
+    "agree": "Agree, {count} cr.",
+    "assumptions": "Decided on my own",
+    "weak": "Please check",
+    "stopped": {
+      "LIMIT": "Stopped at the step limit: the work is not finished",
+      "STUCK": "Could not go further: the same edit keeps failing"
+    },
+    "label": "AI: {what}",
+    "versionName": "{name}, AI",
+    "changes": "Clips added {added}, removed {removed}, changed {changed}",
+    "shorter": "{n} s shorter",
+    "longer": "{n} s longer",
+    "compare": "Compare",
+    "before": "Before",
+    "after": "After",
+    "apply": "Apply",
+    "asVersion": "As a separate version",
+    "discard": "Discard",
+    "dropped": "Removed from the video: {count}, {seconds} s",
+    "silence": "No words",
+    "pictureOnly": "Picture only",
+    "secondsLong": "{n} s",
+    "return": "Bring back",
+    "returned": "Restored",
+    "restored": "Bring back removed",
+    "more": "Show {count} more",
+    "note": {
+      "again": "The project has changed, redoing the edit",
+      "refused": "The edit no longer fits the project. Please ask again.",
+      "stale": "The project has changed: press Apply and the edit will be redone"
+    },
+    "failed": {
+      "LIMIT": "Ran out of steps.",
+      "STUCK": "It did not work: the edit keeps failing.",
+      "PROVIDER_FAILED": "The model service did not respond for a day.",
+      "PROVIDER_OFF": "The model service rejected the key. Tell the service owner.",
+      "ACCESS_LOST": "You can no longer edit this project.",
+      "DOCUMENT_LOST": "The sequence is no longer in the project.",
+      "REVOKED": "AI permission was revoked.",
+      "FAILED": "Something broke."
+    },
+    "free": "The credits are back.",
+    "canceled": "Stopped, the credits are back",
+    "resume": "Continue",
+    "rememberAsk": "Remember this for later?",
+    "rememberProject": "In this project",
+    "rememberUser": "In all of mine",
+    "remembered": "Remembered. The list is on the Rules tab.",
+    "memoryHint": "The assistant follows these rules in every request. It never adds anything here by itself.",
+    "scopes": {
+      "project": "This project",
+      "user": "All my projects",
+      "workspace": "Whole workspace"
+    },
+    "rule": "Rule",
+    "ruleFor": "Rule applies to",
+    "rulePlaceholder": "For example: the logo is always on the right",
+    "noRules": "No rules yet",
+    "add": "Add",
+    "save": "Save",
+    "change": "Edit",
+    "forget": "Forget",
+    "search": "Search footage",
+    "searchPlaceholder": "Where they mention the price, shots with a sign",
+    "nothing": "Nothing found",
+    "wordsOnly": "Searched by words only: search by meaning is not running",
+    "prepareTitle": "Prepare for AI",
+    "prepareHint": "Finds shots, faces and sounds, and describes what is in the picture. Needed once per file.",
+    "prepareHintLocal": "The server finds shots and faces and measures the sound. Needed once per file.",
+    "prepareOff": "The analysis service is not running right now",
+    "prepare": "Prepare",
+    "preparePaid": "Prepare, {count} cr.",
+    "noFiles": "No video or audio in the project yet",
+    "jobs": {
+      "shots": "finding shots",
+      "describe": "describing"
+    },
+    "jobErrors": {
+      "NO_PICTURE": "no picture in the file",
+      "PROVIDER_OFF": "model unavailable",
+      "PROVIDER_FAILED": "model did not respond",
+      "SHOTS_FAILED": "could not be analysed"
+    },
+    "has": {
+      "speech": "speech",
+      "shots": "shots",
+      "described": "descriptions",
+      "nothing": "not analysed"
+    },
+    "consent": {
+      "title": "Turn on the assistant",
+      "what": "To carry out a request, the assistant sends AI models:",
+      "words": "transcripts of your files",
+      "notes": "shot descriptions",
+      "frames": "single frames, scaled down to 640 pixels",
+      "project": "the timeline contents and file names",
+      "who": "Recipients: {vendors}. One is the main provider, the other is a backup.",
+      "not": "The videos and audio themselves are not sent. Nothing is sent until you ask for something.",
+      "analysis": "Our server finds shots and faces in the files and measures the sound. Nothing leaves it, and it does not recognise people by name.",
+      "back": "You can take the permission back in settings.",
+      "allow": "Allow"
+    },
+    "cutsTitle": "Find cuts",
+    "cutsHint": "The clip will be split where the shot changes. One undo brings it all back.",
+    "cutsLabel": "Split at cuts",
+    "noCuts": "There are no cuts in this clip",
+    "chooseVideo": "Select a video clip on the timeline first",
+    "frameTitle": "Another frame format",
+    "frameFormat": "Aspect ratio",
+    "frameHint": "You get a copy of the sequence. The frame follows the face smoothly, and the path is saved as keyframes you can edit.",
+    "frameName": "{name} {format}",
+    "frameLabel": "Format {format}",
+    "looking": "Finding shots and faces",
+    "needFaces": "Faces have not been found yet in files: {count}. Find them or keep the frame centred.",
+    "needShots": "Shots have not been found yet in files: {count}",
+    "middleOnly": "Face search is not running. The frame will be centred.",
+    "byMiddle": "Centred",
+    "findFaces": "Find faces and make",
+    "findCuts": "Find and split",
+    "makeVersion": "Make a copy",
+    "cut": "Split",
+    "notTaken": "The edit was not applied"
   }
 }

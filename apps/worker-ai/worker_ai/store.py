@@ -96,7 +96,7 @@ class Store:
         self.query("INSERT INTO ai_services (name, can) VALUES (%s, %s) ON CONFLICT (name) DO UPDATE SET can = excluded.can, seen_at = now()", name, can)
 
     def asleep(self) -> None:
-        self.query("DELETE FROM ai_services WHERE name IN ('speech', 'shots')")
+        self.query("DELETE FROM ai_services WHERE name IN ('speech', 'shots', 'search')")
 
     # ---------- разбор ----------
 

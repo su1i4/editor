@@ -1,5 +1,5 @@
 import { type OpBatch, type RunQuestion, type RunResult, type WAIT_REASONS } from '@editor/schema';
-import { CommandError, COMMANDS, execute } from '@editor/timeline';
+import { CommandError, COMMANDS, execute, printOf } from '@editor/timeline';
 import { z } from 'zod';
 import { compare, droppedOf } from './changes.js';
 import { breachOf } from './policy.js';
@@ -20,21 +20,25 @@ export const freshState = (careful: boolean): State => ({ version: 1, messages: 
 export function openSession(world: World, saved: State | null, runId: string, careful: boolean): Session {
   const state: State = saved ? structuredClone(saved) : freshState(careful);
   state.careful ||= careful;
+  const id = world.focus.sequenceId;
   let doc = world.base;
-  const kept: State['ops'] = [];
-  for (const o of state.ops) {
-    try { doc = execute(doc, COMMANDS.get(o.id)!, o.args as never, o.seed); kept.push(o); } catch (e) { if (!(e instanceof CommandError || e instanceof z.ZodError)) throw e; }
+  let lost = 0;
+  try {
+    for (const o of state.ops) doc = execute(doc, COMMANDS.get(o.id)!, o.args as never, o.seed);
+    // «Вырезать с 10-й по 12-ю секунду» ложится и на чужой монтаж, но вырежет там не то: правки сверяются по отпечатку.
+    if (breachOf(world.base, doc, id, new Set(world.focus.protect)) || (state.print !== undefined && printOf(world.base, doc, id) !== state.print)) lost = state.ops.length;
+  } catch (e) {
+    if (!(e instanceof CommandError || e instanceof z.ZodError)) throw e;
+    lost = state.ops.length;
   }
-  if (breachOf(world.base, doc, world.focus.sequenceId, new Set(world.focus.protect))) { doc = world.base; kept.length = 0; }
-  const lost = state.ops.length - kept.length;
-  state.ops = kept;
+  if (lost) { doc = world.base; state.ops = []; state.labels = []; delete state.print; }
   const s: Session = { world, doc, refs: new Refs(state.refs), state, runId };
-  s.refs.learn(doc, world.focus.sequenceId);
+  s.refs.learn(doc, id);
   if (!state.messages.length) {
     const { fixed, fresh } = contextText(s, state.careful);
     state.messages.push({ role: 'user', content: [{ type: 'text', text: fixed, cache: true }, { type: 'text', text: fresh }] });
   } else if (lost) {
-    say(state.messages, { type: 'text', text: `Проект тем временем изменился, ${lost} ваших правок больше не ложатся. Перечитайте read_timeline и сделайте заново то, чего не хватает.` });
+    say(state.messages, { type: 'text', text: `Проект тем временем изменился, и ваши правки (${lost}) сняты: на новый монтаж они ложатся не туда. Перечитайте read_timeline и сделайте их заново.` });
   }
   return s;
 }
@@ -77,7 +81,7 @@ export async function step(s: Session, think: Think, number: number, signal?: Ab
     const r = await runTool(s, call);
     if ('wait' in r) { state.refs = s.refs.save(); return { outcome: { kind: 'wait', reason: r.wait, question: r.question ?? null }, reply, records }; }
     state.pending.shift();
-    if ('final' in r) { state.pending = []; state.refs = s.refs.save(); records.push({ tool: call.name, args: call.args, ok: true, text: '' }); return { outcome: { kind: 'done', final: r.final }, reply, records }; }
+    if ('final' in r) { close(state, call, 'Сдано.'); state.refs = s.refs.save(); records.push({ tool: call.name, args: call.args, ok: true, text: '' }); return { outcome: { kind: 'done', final: r.final }, reply, records }; }
     const text = r.ok ? r.text : `Отказ: ${r.reason}${r.fixes.length ? `\nЧто делать: ${r.fixes.join(' ')}` : ''}`;
     records.push({ tool: call.name, args: call.args, ok: r.ok, text });
     const stuck = count(state, call, r);
@@ -85,10 +89,17 @@ export async function step(s: Session, think: Think, number: number, signal?: Ab
       type: 'result', id: call.id, name: call.name, text: stuck === LIMITS.tries ? `${text}\nЭто третий отказ подряд. Смените подход или закончите finish и объясните, что мешает.` : text, ...(r.ok ? {} : { error: true }),
       ...(r.ok && r.images?.length ? { images: r.images.map((i) => ({ mime: i.mime, data: base64(i.data) })) } : {}),
     });
-    if (stuck >= LIMITS.refusals) { state.pending = []; state.refs = s.refs.save(); return { outcome: giveUp(s, 'STUCK'), reply, records }; }
+    if (stuck >= LIMITS.refusals) { close(state); state.refs = s.refs.save(); return { outcome: giveUp(s, 'STUCK'), reply, records }; }
   }
   state.refs = s.refs.save();
   return { outcome: { kind: 'continue', doing: records.at(-1)?.tool ?? null }, reply, records };
+}
+
+/** У каждого вызова должен быть ответ: просьбу могут продолжить, а поставщик такой разговор иначе не примет. */
+function close(state: State, last?: Call, text = ''): void {
+  if (last) say(state.messages, { type: 'result', id: last.id, name: last.name, text });
+  for (const c of state.pending) say(state.messages, { type: 'result', id: c.id, name: c.name, text: 'Не выполнено: работа уже закончена.', error: true });
+  state.pending = [];
 }
 
 function base64(b: Uint8Array): string {
@@ -136,7 +147,7 @@ export function resultOf(s: Session, final: Final, baseVersion: number): { resul
   const d = compare(s.world.base, s.doc, id);
   const batch: OpBatch | null = ops.length && s.doc !== s.world.base ? {
     runId: s.runId, label: s.state.labels.slice(-3).join('; ').slice(0, 200), sequenceId: id, baseVersion, ops, size: d.size,
-    changes: { added: d.added, removed: d.removed, changed: d.changed, length: d.length, at: d.at }, dropped: droppedOf(s.world.base, s.doc, id, s.world.transcripts),
+    changes: { added: d.added, removed: d.removed, changed: d.changed, length: d.length, at: d.at }, dropped: droppedOf(s.world.base, s.doc, id, s.world.transcripts), print: printOf(s.world.base, s.doc, id),
   } : null;
   return { result: { ...rest, batch }, decisions };
 }

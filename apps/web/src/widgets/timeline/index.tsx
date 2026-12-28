@@ -4,6 +4,8 @@ import { isSoundEffect, FRAME_RATE_KEYS, PRESET_KEYS, transitionDef, type Tick, 
 import { addSequence, addTrack, cutsOf, markersToChapters, markersToCsv, nearestCut, removeSequence, removeTrack, renameSequence, sequenceEnd, syncOffsets, updateTrack } from '@editor/timeline';
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useAiHidden } from '@/entities/assistant';
+import { ShotsDialog } from '../assistant/shots-dialog';
 import { clipsOnBeats, copySequence, DRAG, duplicateSequence, pasteSequence, DRAG_EFFECT, DRAG_TRANSITION, isSound, transitionPrefs, Icon, IconButton, TOOLS, useEditor, useEditorState, useSequence, type Tool } from '@/features/editor';
 import { useUploads } from '@/features/upload';
 import { Button, Dialog, Menu, SelectField, TextField } from '@/shared/ui';
@@ -23,6 +25,8 @@ const TOOL_ICON: Record<Tool, string> = {
 const TOOL_KEY: Record<Tool, string> = { select: 'KeyV', forward: 'KeyA', ripple: 'KeyB', roll: 'KeyN', rate: 'KeyR', razor: 'KeyC', slip: 'KeyY', slide: 'KeyU' };
 
 export function Timeline({ workspaceId }: { workspaceId: string }) {
+  const [shots, setShots] = useState<'frame' | 'cuts' | null>(null);
+  const hidden = useAiHidden(workspaceId);
   const t = useTranslations('editor');
   const s = useEditor();
   const { doc, sequence } = useSequence();
@@ -43,7 +47,7 @@ export function Timeline({ workspaceId }: { workspaceId: string }) {
         ))}
         <span className="mx-1 h-5 w-px bg-line" />
         <IconButton label={t('keys.snap')} hot="KeyS" on={snapping} onClick={() => s.ui.setState({ snapping: !snapping })}><Icon d="M3 2h3v6a2 2 0 0 0 4 0V2h3v6A5 5 0 0 1 3 8zm0 2h3V3H3zm7 0h3V3h-3z" /></IconButton>
-        <Tabs workspaceId={workspaceId} readOnly={readOnly} />
+        <Tabs workspaceId={workspaceId} readOnly={readOnly} onFrame={() => setShots('frame')} />
         <select aria-label={t('trackSize')} title={t('trackSize')} value={trackSize} onChange={(e) => s.ui.setState({ trackSize: e.target.value as typeof trackSize })} className="ml-auto h-8 rounded bg-raised px-1.5 text-sm">
           {(['small', 'medium', 'large'] as const).map((v) => <option key={v} value={v}>{t(`sizes.${v}`)}</option>)}
         </select>
@@ -52,6 +56,7 @@ export function Timeline({ workspaceId }: { workspaceId: string }) {
         <IconButton label={t('keys.fit')} hot="Backslash" onClick={() => s.fit()}><Icon d="M1 3h1.500v10H1zM13.500 3H15v10h-1.500zM6 5v2h4V5l3 3-3 3V9H6v2L3 8z" /></IconButton>
         <Menu label={t('timelineMenu')} items={[
           ...(readOnly ? [] : [
+            ...(hidden ? [] : [{ label: t('findCuts'), onSelect: () => setShots('cuts') }]),
             { label: t('addVideo'), onSelect: () => void s.run(addTrack, { kind: 'video' }) },
             { label: t('addAudio'), onSelect: () => void s.run(addTrack, { kind: 'audio' }) },
             { label: t('keys.transition'), onSelect: () => s.applyTransition(transitionPrefs().video) },
@@ -69,6 +74,7 @@ export function Timeline({ workspaceId }: { workspaceId: string }) {
         ]} />
       </div>
       <div className="flex min-h-0 flex-1"><Lanes key={doc.sequenceOrder.join()} readOnly={readOnly} /><MeterStrip /></div>
+      <ShotsDialog kind={shots} workspaceId={workspaceId} onClose={() => setShots(null)} />
     </section>
   );
 }
@@ -391,7 +397,7 @@ function Header({ row, readOnly }: { row: Row; readOnly: boolean }) {
   );
 }
 
-function Tabs({ workspaceId, readOnly }: { workspaceId: string; readOnly: boolean }) {
+function Tabs({ workspaceId, readOnly, onFrame }: { workspaceId: string; readOnly: boolean; onFrame: () => void }) {
   const t = useTranslations('editor');
   const p = useTranslations('projects');
   const app = useTranslations('app');
@@ -423,6 +429,7 @@ function Tabs({ workspaceId, readOnly }: { workspaceId: string; readOnly: boolea
           { label: t('newSequence'), onSelect: () => setAsk('new') },
           { label: t('renameSequence'), onSelect: () => setAsk('rename') },
           { label: t('duplicateSequence'), onSelect: () => duplicateSequence(s, t('copyName', { name: doc.sequences[current]!.name })) },
+          { label: t('otherFrame'), onSelect: onFrame },
           { label: t('copySequence'), onSelect: () => void copySequence(s, workspaceId).catch((e) => s.report(e)) },
           { label: t('pasteSequence'), onSelect: () => void pasteSequence(s, workspaceId) },
           { label: t('removeSequence'), danger: true, onSelect: () => { try { void s.doc.run(removeSequence, { id: current }); } catch (e) { s.report(e); } } },

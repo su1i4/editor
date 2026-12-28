@@ -6,12 +6,31 @@ import { useLocale, useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { assistantKeys, saveAiSettings, useAiSettings } from '@/entities/assistant';
 import { useMe } from '@/entities/session';
 import { useInvitations, useMembers, useWorkspaces, workspaceKeys } from '@/entities/workspace';
 import { api } from '@/shared/api/client';
 import { useErrorText } from '@/shared/api/use-error-text';
 import { formatDay } from '@/shared/lib/dates.mjs';
 import { Button, Dialog, FormError, SelectField, Spinner, TextField } from '@/shared/ui';
+
+/** AS-02. Владелец решает, есть ли в пространстве ИИ и сколько кредитов он может потратить за месяц. */
+function AiRules({ workspace }: { workspace: Workspace }) {
+  const t = useTranslations('workspace');
+  const errorText = useErrorText();
+  const client = useQueryClient();
+  const { data } = useAiSettings(workspace.id);
+  const save = useMutation({ mutationFn: (body: { hidden: boolean; monthlyCap: number | null }) => saveAiSettings(workspace.id, body), onSuccess: (x) => client.setQueryData(assistantKeys.settings(workspace.id), x) });
+  if (!data) return null;
+  return (
+    <section className="grid gap-4">
+      <h2 className="text-lg font-semibold">{t('ai')}</h2>
+      <label className="flex items-start gap-2"><input type="checkbox" checked={!data.hidden} disabled={save.isPending} onChange={(e) => save.mutate({ ...data, hidden: !e.target.checked })} className="mt-1 size-4 accent-accent" /><span>{t('aiShown')}<span className="block text-sm text-muted">{t('aiShownHint')}</span></span></label>
+      {!data.hidden && <TextField key={data.monthlyCap ?? ''} label={t('aiCap')} hint={t('aiCapHint')} type="number" min={0} max={1000000} defaultValue={data.monthlyCap ?? ''} onBlur={(e) => { const v = e.target.value === '' ? null : Math.min(1_000_000, Math.max(0, Math.round(Number(e.target.value)))); if (v !== data.monthlyCap) save.mutate({ ...data, monthlyCap: v }); }} />}
+      <FormError>{save.error && errorText(save.error)}</FormError>
+    </section>
+  );
+}
 
 export function WorkspaceView({ workspaceId }: { workspaceId: string }) {
   const t = useTranslations();
@@ -35,6 +54,7 @@ export function WorkspaceView({ workspaceId }: { workspaceId: string }) {
           {manages && <Invite workspaceId={w.id} />}
         </>
       )}
+      {w.role === 'owner' && <AiRules workspace={w} />}
       {manages && <Rename key={w.name} workspace={w} />}
       {w.role === 'owner' && !w.personal && <Remove workspace={w} />}
     </div>

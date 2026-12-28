@@ -12,9 +12,22 @@ export type SubjectShot = { from: Tick; to: Tick; points: { t: Tick; x: number; 
 export type SubjectKey = { t: Tick; x: number; y: number; hold: boolean };
 
 const RATE = 8;
-/** Оператор не дёргается: мелкие движения не ведёт, а большие догоняет плавно и не быстрее этого, долей картинки в секунду. */
-const SPEED = 0.4;
-const EASE = 3.2;
+/** Оператор не дёргается: движения мельче этой доли окна не ведёт, остальное ведёт ровно, разгон и остановка длятся около секунды. */
+const SLACK = 0.12;
+const SMOOTH = 0.5;
+/** Путь считается заранее, поэтому кадр не отстаёт: проход вперёд запаздывает, проход назад спешит, середина идёт вместе с человеком. */
+export function follow(target: readonly number[], slack: number, sigma: number): number[] {
+  const pass = (l: readonly number[]) => { let x = l[0]!; return l.map((v) => (x = Math.min(v + slack, Math.max(v - slack, x)))); };
+  const ahead = pass(target);
+  const back = pass([...target].reverse()).reverse();
+  const mid = ahead.map((v, n) => (v + back[n]!) / 2);
+  const r = Math.ceil(sigma * 3);
+  return mid.map((_, n) => {
+    let [sum, all] = [0, 0];
+    for (let k = -r; k <= r; k++) { const w = Math.exp(-(k * k) / (2 * sigma * sigma)); sum += w * mid[Math.min(mid.length - 1, Math.max(0, n + k))]!; all += w; }
+    return sum / all;
+  });
+}
 
 /** Путь кадра внутри клипа. window: какую долю картинки видно по ширине. На склейке путь начинается заново, между планами кадр не едет. */
 export function subjectPath(i: Pick<Item, 'sourceIn' | 'duration' | 'time'>, shots: readonly SubjectShot[], window: number): SubjectKey[] {
@@ -33,19 +46,12 @@ export function subjectPath(i: Pick<Item, 'sourceIn' | 'duration' | 'time'>, sho
       // Дрожь рамки убирает медиана по трём соседям.
       const calm = seen.map((p, n) => { const near = seen.slice(Math.max(0, n - 1), n + 2).map((q) => q.x).sort((q, r) => q - r); return { t: p.t, x: near[near.length >> 1]! }; });
       const at = (t: Tick) => { const n = calm.findIndex((p) => p.t >= t); if (n <= 0) return calm[n < 0 ? calm.length - 1 : 0]!.x; const [p, q] = [calm[n - 1]!, calm[n]!]; return p.x + ((q.x - p.x) * (t - p.t)) / Math.max(1, q.t - p.t); };
-      let [x, goal] = [at(a), at(a)];
       const steps = Math.max(1, Math.ceil(((b - a) / TICKS_PER_SECOND) * RATE));
-      const path: { t: number; v: number }[] = [];
-      for (let n = 0; n <= steps; n++) {
-        const t = a + ((b - a) * n) / steps;
-        const target = at(t);
-        if (Math.abs(target - goal) > window * 0.14) goal = target;
-        const move = (goal - x) * Math.min(1, EASE / RATE);
-        x += Math.max(-SPEED / RATE, Math.min(SPEED / RATE, move));
-        path.push({ t: Math.round(inClip(t)), v: x });
-      }
+      const times = Array.from({ length: steps + 1 }, (_, n) => a + ((b - a) * n) / steps);
+      const x = follow(times.map(at), window * SLACK, SMOOTH * RATE);
+      const path = times.map((t, n) => ({ t: Math.round(inClip(t)), v: x[n]! }));
       const y = mid('y');
-      for (const p of thin(path.sort((p, q) => p.t - q.t), 0.006)) keys.push({ t: p.t, x: p.v, y, hold: false });
+      for (const p of thin(path.sort((p, q) => p.t - q.t), 0.002)) keys.push({ t: p.t, x: p.v, y, hold: false });
     } else keys.push({ t: Math.round(start), x: 0.5, y: 0.5, hold: false });
     keys.sort((p, q) => p.t - q.t);
     keys[0]!.t = Math.round(start);

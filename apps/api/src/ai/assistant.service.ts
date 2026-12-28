@@ -1,6 +1,6 @@
 import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import {
-  can, CONSENT_VERSION, MEMORY_LIMIT, openRun, RUN_PRICE,
+  can, CONSENT_VERSION, MEMORY_LIMIT, RUN_PRICE,
   type AiSettings, type AiState, type AiThread, type addMemorySchema, type createRunSchema, type Memory, type Role, type Run, type RunResult, type setAiModeSchema,
 } from '@editor/schema';
 import { creditsOf, grantFree, mayUseMaterial, refund, reserve, serviceCan, spaceSettings, spentToday, type Query } from '@editor/ai-store';
@@ -15,9 +15,9 @@ import { AgentQueue, StorageService } from '../media/infra.js';
 
 type RunRow = {
   id: string; thread_id: string; status: Run['status']; wait_reason: Run['wait']; brief: { text: string }; doing: string | null; steps: number;
-  question: Run['question']; result: RunResult | null; error_code: Run['error']; credits_price: number; quality: Run['quality']; created_at: Date;
+  question: Run['question']; result: RunResult | null; error_code: Run['error']; credits_price: number; quality: Run['quality']; created_at: Date; versions: { accepted?: Run['accepted'] };
 };
-const RUN = 'id, thread_id, status, wait_reason, brief, doing, steps, question, result, error_code, credits_price, quality, created_at';
+const RUN = 'id, thread_id, status, wait_reason, brief, doing, steps, question, result, error_code, credits_price, quality, created_at, versions';
 /** Продолжить остановленное можно месяц (AS-29). */
 const RESUME_DAYS = 30;
 const THREADS = 100;
@@ -267,4 +267,5 @@ export class AssistantService implements OnApplicationShutdown {
 const toRun = (r: RunRow): Run => ({
   id: r.id, threadId: r.thread_id, status: r.status, wait: r.wait_reason, text: r.brief.text, doing: r.doing, steps: r.steps, question: r.question, result: r.result,
   error: r.status === 'failed' ? (r.error_code ?? 'FAILED') : null, credits: r.credits_price, quality: r.quality, createdAt: r.created_at.toISOString(),
+  accepted: r.status === 'accepted' ? (r.versions.accepted ?? null) : null,
 });

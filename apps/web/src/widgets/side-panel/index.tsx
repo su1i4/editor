@@ -5,6 +5,8 @@ import type { Project } from '@editor/schema';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef } from 'react';
 import { SIDES, useEditor, useEditorState } from '@/features/editor';
+import { useAssistant } from '@/entities/assistant';
+import { Assistant } from '../assistant';
 import { Captions } from '../captions';
 import { Checks } from '../checks';
 import { ColorPanel } from '../color';
@@ -22,13 +24,16 @@ export function SidePanel({ project, readOnly }: { project: Project; readOnly: b
   const t = useTranslations('look');
   const s = useEditor();
   const side = useEditorState((x) => x.side);
+  // «Без ИИ»: помощника нет совсем, даже закрытой вкладкой (AS-02).
+  const on = (useAssistant(project.id).data?.mode ?? 'off') !== 'off';
   return (
     <div data-side className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] bg-panel">
       <div className="flex gap-0.5 overflow-x-auto border-b border-line px-2 pt-1" role="tablist">
-        {SIDES.map((x) => (
+        {SIDES.filter((x) => x !== 'assistant' || on).map((x) => (
           <button key={x} type="button" role="tab" aria-selected={x === side} onClick={() => s.setSide(x)} className="border-b-2 border-transparent px-2.5 py-1 text-sm text-muted hover:text-text aria-selected:border-accent aria-selected:text-text">{t(`sides.${x}`)}</button>
         ))}
       </div>
+      {side === 'assistant' && on && <div className="min-h-0"><Assistant project={project} readOnly={readOnly} /></div>}
       <div className={`grid min-h-0 min-w-0 ${side === 'source' ? '' : 'hidden'}`}><Monitor which="source" /></div>
       {side === 'props' && <div className="min-h-0"><Inspector workspaceId={workspaceId} readOnly={readOnly} /></div>}
       {side === 'titles' && <div className="min-h-0"><Titles readOnly={readOnly} /></div>}

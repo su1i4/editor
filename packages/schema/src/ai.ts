@@ -134,6 +134,8 @@ export const batchSchema = z.object({
   runId: z.string(), label: z.string(), sequenceId: z.string(), baseVersion: z.number(), ops: z.array(opSchema),
   /** small: применяется сразу. big: сначала «до» и «после» (AS-12, AS-13). */
   size: z.enum(['small', 'big']), changes: changesSchema, dropped: z.array(droppedSchema),
+  /** Какие клипы правка трогает и где они стояли (printOf). У вкладки вышло иначе: проект изменился, правку пересчитывают. */
+  print: z.string(),
 });
 export type OpBatch = z.infer<typeof batchSchema>;
 
@@ -157,6 +159,8 @@ export const runSchema = z.object({
   /** Что делает прямо сейчас: имя инструмента. */
   doing: z.string().nullable(), steps: z.number(), question: questionSchema.nullable(), result: runResultSchema.nullable(),
   error: z.enum(RUN_ERRORS).nullable(), credits: z.number(), quality: z.enum(AI_QUALITIES), createdAt: z.string(),
+  /** Что человек сделал с правкой. */
+  accepted: z.enum(['here', 'version', 'no']).nullable(),
 });
 export type Run = z.infer<typeof runSchema>;
 

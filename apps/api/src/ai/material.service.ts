@@ -17,7 +17,7 @@ const OPEN_LIMIT = 200;
 /** Разбор материала и поиск по нему (раздел 35, AI-04, AI-05, AI-07). */
 @Injectable()
 export class MaterialService implements OnApplicationShutdown {
-  private readonly embedder = new Embedder(config.REDIS_URL);
+  private readonly embedder = new Embedder(config.REDIS_URL, async () => (await serviceCan(this.q, 'search')).length > 0);
   constructor(private readonly db: DataSource, private readonly storage: StorageService, private readonly shotsQueue: ShotsQueue) {}
   onApplicationShutdown() { return this.embedder.close(); }
   private readonly q: Query = (sql, params) => this.db.query(sql, params);
