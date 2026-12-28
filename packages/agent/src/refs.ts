@@ -2,6 +2,11 @@ import type { ProjectDoc, Sequence } from '@editor/schema';
 
 /** Поля, где лежат слова человека. «c12» в титре это титр, а не клип. */
 const WORDS = new Set(['content', 'name', 'note', 'text', 'speaker', 'label', 'quote', 'title', 'reason']);
+/** Поля со временем. Модель о тиках не знает, поэтому голое число в них это секунды, как и строка «12.5s». */
+const TIMES = new Set(['at', 'start', 'end', 'duration', 'delta', 'sourceIn', 'from', 'to', 't']);
+/** Здесь from и to это номера знаков и место в списке. */
+const NOT_TIME = new Set(['timeline.moveEffect', 'timeline.editText']);
+export const isTime = (command: string, key: string): boolean => TIMES.has(key) && !NOT_TIME.has(command);
 export type RefKind = 'c' | 'f' | 'p' | 's' | 'e' | 'm' | 't' | 'k' | 'g' | 'q';
 
 /**
@@ -44,23 +49,25 @@ export class Refs {
   }
 
   /** Обратно: id в номера и имена дорожек. Для подсказок, которые модель повторит. */
-  encode(value: unknown, seq: Sequence): unknown {
+  encode(value: unknown, seq: Sequence, key = ''): unknown {
+    if (typeof value === 'number' && TIMES.has(key) && value !== 0) return `${Number((value / 240_000).toFixed(6))}s`;
     if (typeof value === 'string') return this.shorts.get(value) ?? trackNames(seq).get(value) ?? value;
-    if (Array.isArray(value)) return value.map((v) => this.encode(v, seq));
+    if (Array.isArray(value)) return value.map((v) => this.encode(v, seq, key));
     if (typeof value !== 'object' || value === null) return value;
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.encode(v, seq)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.encode(v, seq, k)]));
   }
 
   /** Аргументы модели в аргументы команды: номера в id, имена дорожек в id, «12.5s» в тики. */
-  decode(value: unknown, seq: Sequence, key = ''): unknown {
+  decode(value: unknown, seq: Sequence, command: string, key = ''): unknown {
+    if (typeof value === 'number') return isTime(command, key) ? Math.round(value * 240_000) : value;
     if (typeof value === 'string') {
       if (WORDS.has(key)) return value;
       if (/^-?\d+(\.\d+)?s$/.test(value)) return Math.round(Number(value.slice(0, -1)) * 240_000);
       return this.long.get(value) ?? trackNamed(seq, value) ?? value;
     }
-    if (Array.isArray(value)) return value.map((v) => this.decode(v, seq, key));
+    if (Array.isArray(value)) return value.map((v) => this.decode(v, seq, command, key));
     if (typeof value !== 'object' || value === null) return value;
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [this.long.get(k) ?? k, this.decode(v, seq, k)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [this.long.get(k) ?? k, this.decode(v, seq, command, k)]));
   }
 }
 

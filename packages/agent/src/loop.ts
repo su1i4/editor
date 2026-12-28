@@ -119,8 +119,8 @@ async function runTool(s: Session, call: Call): Promise<ToolResult> {
 /** Сколько раз подряд отказано в одном и том же. Удача обнуляет счёт. */
 function count(state: State, call: Call, r: Exclude<ToolResult, { wait: unknown } | { final: unknown }>): number {
   if (r.ok) { state.refusals = { key: '', count: 0 }; return 0; }
-  const ops = (call.args as { ops?: { id?: string }[] } | null)?.ops;
-  const key = `${call.name}/${Array.isArray(ops) ? (ops[0]?.id ?? '') : ''}`;
+  const ops = (call.args as { ops?: { command?: string }[] } | null)?.ops;
+  const key = `${call.name}/${Array.isArray(ops) ? (ops[0]?.command ?? '') : ''}`;
   state.refusals = { key, count: state.refusals.key === key ? state.refusals.count + 1 : 1 };
   return state.refusals.count;
 }

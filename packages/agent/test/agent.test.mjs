@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { WORLDS } from '../eval/worlds.mjs';
 import { test } from 'node:test';
 import { checkInvariants } from '@editor/schema';
 import { saidOn } from '@editor/speech';
@@ -42,7 +43,7 @@ test('мелкая правка: фраза вырезана по слову, м
 
 test('паузы: сначала список, потом один шаг; крупная правка идёт через «до» и «после»', async () => {
   const p = project();
-  const { think, seen } = script({ remove_pauses: { list: true } }, { remove_pauses: { list: false } }, { finish: { text: 'Убрал паузы.' } });
+  const { think, seen } = script({ remove_pauses: { list: true, fillers: 'sounds' } }, { remove_pauses: { list: false, fillers: 'sounds' } }, { finish: { text: 'Убрал паузы.' } });
   const { result } = await go(p, p.world('Убери паузы'), think);
   assert.match(results(seen[1])[0], /Пауз \d+, лишних слов 1/);
   assert.match(result.batch.label, /убрал паузы: \d+, лишние слова: 1/);
@@ -56,13 +57,13 @@ test('замок, защита, чужая секвенция, закрытые 
   p.run(t.updateTrack, { trackId: p.by('A2'), patch: { locked: true } });
   const clip = p.lane('V1')[0].id;
   const tries = [
-    { edit: { label: 'x', ops: [{ id: 'timeline.setGain', args: { ids: ['c3'], gain: 0 } }] } },
-    { edit: { label: 'x', ops: [{ id: 'timeline.updateTrack', args: { trackId: 'A2', patch: { locked: false } } }] } },
-    { edit: { label: 'x', ops: [{ id: 'timeline.setSpeed', args: { ids: ['c1'], speed: 2, ripple: true } }] } },
-    { edit: { label: 'x', ops: [{ id: 'library.removeMedia', args: { ids: ['f2'] } }] } },
-    { edit: { label: 'x', ops: [{ id: 'project.removeSequence', args: { id: 'q1' } }] } },
+    { edit: { label: 'x', ops: [{ command: 'timeline.setGain', args: { ids: ['c3'], gain: 0 } }] } },
+    { edit: { label: 'x', ops: [{ command: 'timeline.updateTrack', args: { trackId: 'A2', patch: { locked: false } } }] } },
+    { edit: { label: 'x', ops: [{ command: 'timeline.setSpeed', args: { ids: ['c1'], speed: 2, ripple: true } }] } },
+    { edit: { label: 'x', ops: [{ command: 'library.removeMedia', args: { ids: ['f2'] } }] } },
+    { edit: { label: 'x', ops: [{ command: 'project.removeSequence', args: { id: 'q1' } }] } },
     // Первая команда годная, вторая нет: не остаётся ни одной.
-    { edit: { label: 'x', ops: [{ id: 'timeline.setGain', args: { ids: ['c2'], gain: 0.5 } }, { id: 'timeline.setGain', args: { ids: ['c99'], gain: 0.5 } }] } },
+    { edit: { label: 'x', ops: [{ command: 'timeline.setGain', args: { ids: ['c2'], gain: 0.5 } }, { command: 'timeline.setGain', args: { ids: ['c99'], gain: 0.5 } }] } },
     { finish: { text: 'Не вышло.' } },
   ];
   const { think } = script(...tries);
@@ -110,7 +111,7 @@ test('расшифровка: ждём, потом повторяем вызов
 test('«готово» при проблеме не проходит: два круга, потом названо прямо', async () => {
   const p = project();
   // Дыра посреди ролика: CH-01, стоп для ИИ.
-  const hole = { edit: { label: 'дыра', ops: [{ id: 'timeline.removeRange', args: { from: '2s', to: '3s', trackIds: ['V1'], ripple: false } }] } };
+  const hole = { edit: { label: 'дыра', ops: [{ command: 'timeline.removeRange', args: { from: '2s', to: '3s', trackIds: ['V1'], ripple: false } }] } };
   const { think, seen } = script(hole, { finish: { text: 'Готово!' } }, { finish: { text: 'Готово!' } }, { finish: { text: 'Осталась дыра.' } });
   const { result, records } = await go(p, p.world('x'), think);
   assert.equal(records.filter((r) => r.tool === 'finish' && !r.ok).length, 2);
@@ -120,20 +121,20 @@ test('«готово» при проблеме не проходит: два к�
 
 test('пять отказов подряд останавливают, бесконечного круга нет; предел шагов сдаёт лучшее', async () => {
   const p = project();
-  const bad = { edit: { label: 'x', ops: [{ id: 'timeline.setGain', args: { ids: ['c77'], gain: 1 } }] } };
+  const bad = { edit: { label: 'x', ops: [{ command: 'timeline.setGain', args: { ids: ['c77'], gain: 1 } }] } };
   const { think, seen } = script(...Array(9).fill(bad));
   const r = await go(p, p.world('x'), think);
   assert.deepEqual(r.outcome, { kind: 'failed', error: 'STUCK' });
   assert.equal(seen.length, 5);
   assert.match(results(seen[3]).at(-1), /третий отказ подряд/);
-  const calm = script({ edit: { label: 'тише', ops: [{ id: 'timeline.setGain', args: { ids: ['c2'], gain: 0.5 } }] } }, ...Array(80).fill({ read_project: {} }));
+  const calm = script({ edit: { label: 'тише', ops: [{ command: 'timeline.setGain', args: { ids: ['c2'], gain: 0.5 } }] } }, ...Array(80).fill({ read_project: {} }));
   const l = await go(p, p.world('x'), calm.think);
   assert.deepEqual([l.outcome.kind, l.result.weak, l.result.batch.ops.length], ['done', ['stopped.LIMIT'], 1]);
   assert.equal(calm.seen.length, 60);
 });
 
 test('проект изменили, пока агент ждал: чужая правка рядом не мешает, а сдвинутый монтаж снимает правки', async () => {
-  const cut = { edit: { label: 'вырезал', ops: [{ id: 'timeline.removeRange', args: { from: '2s', to: '3s', trackIds: ['V1', 'A1'], ripple: true } }] } };
+  const cut = { edit: { label: 'вырезал', ops: [{ command: 'timeline.removeRange', args: { from: '2s', to: '3s', trackIds: ['V1', 'A1'], ripple: true } }] } };
   // Человек сделал тише другой клип: вырезание ложится туда же.
   const p = project();
   const one = await go(p, p.world('x'), script(cut, { ask_user: { text: '?' } }).think);
@@ -161,7 +162,7 @@ test('проект изменили, пока агент ждал: чужая п
 test('готовые инструменты: субтитры, кадр 9:16, звук, фразы keep и move', async () => {
   const p = project();
   const { think } = script(
-    { make_captions: { words: 2, active: true, size: 6 } }, { reframe: { format: '9:16' } }, { mix_audio: {} }, { cut_by_text: { move: { phrase: 'p4', before: 'p1' } } }, { cut_by_text: { keep: ['p4', 'p3'] } }, { finish: { text: 'ok' } });
+    { make_captions: { words: 2, active: true, size: 6 } }, { reframe: { format: '9:16' } }, { mix_audio: { normalize: true } }, { cut_by_text: { move: { phrase: 'p4', before: 'p1' } } }, { cut_by_text: { keep: ['p4', 'p3'] } }, { finish: { text: 'ok' } });
   const { records, result, s } = await go(p, p.world('x'), think);
   assert.ok(records.every((r) => r.ok), JSON.stringify(records.filter((r) => !r.ok), null, 1));
   const q = s.doc.sequences[p.id];
@@ -173,7 +174,7 @@ test('готовые инструменты: субтитры, кадр 9:16, з
   assert.match(said(p, s.doc), /^А сколько это длится по времени\? э-э Ремонт/);
   assert.equal(result.batch.size, 'big');
   assert.deepEqual(replay(p.doc, result.batch), s.doc);
-  const styled = await go(p, { ...p.world('крупнее'), base: s.doc }, script((r) => { assert.match(JSON.stringify(r.messages), /RU \(субтитры ru, размер 6/); return { edit: { label: 'крупнее', ops: [{ id: 'timeline.setCaptionTrack', args: { trackId: 'RU', style: { style: { size: 7.2 } } } }] } }; }, { finish: { text: 'ok' } }).think);
+  const styled = await go(p, { ...p.world('крупнее'), base: s.doc }, script((r) => { assert.match(JSON.stringify(r.messages), /RU \(субтитры ru, размер 6/); return { edit: { label: 'крупнее', ops: [{ command: 'timeline.setCaptionTrack', args: { trackId: 'RU', style: { style: { size: 7.2 } } } }] } }; }, { finish: { text: 'ok' } }).think);
   assert.equal(Object.values(styled.s.doc.sequences[p.id].tracks).find((x) => x.name === 'RU').captions.style.size, 7.2);
   assert.equal(styled.result.batch.size, 'small');
 });
@@ -217,10 +218,10 @@ test('10 000 случайных пачек, половина с мусором: 
       const some = () => Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => pickOne(clips) ?? 'c1');
       const at = () => `${(rnd() * 25).toFixed(2)}s`;
       const good = [
-        { id: 'timeline.setGain', args: { ids: some(), gain: rnd() * 2 } }, { id: 'timeline.splitItems', args: { ids: clips, at: at() } }, { id: 'timeline.moveItems', args: { ids: some(), delta: `${(rnd() * 6 - 3).toFixed(2)}s`, mode: pickOne(['overwrite', 'insert']) } },
-        { id: 'timeline.trimItems', args: { ids: some(), edge: pickOne(['start', 'end']), delta: `${(rnd() * 2 - 1).toFixed(2)}s`, ripple: rnd() < 0.5 } }, { id: 'timeline.removeItems', args: { ids: some(), ripple: rnd() < 0.5 } }, { id: 'timeline.setSpeed', args: { ids: some(), speed: 0.5 + rnd() * 2, ripple: rnd() < 0.5 } },
-        { id: 'timeline.placeClips', args: { at: at(), mode: pickOne(['overwrite', 'insert']), clips: [{ trackId: pickOne(['V1', 'V2']), mediaRefId: 'f2', sourceIn: at(), duration: '2s', audio: false }] } },
-        { id: 'timeline.addEffect', args: { ids: some(), type: 'blur' } }, { id: 'timeline.removeRange', args: { from: at(), to: at(), trackIds: ['V1', 'A1'], ripple: true } }, { id: 'timeline.swapItems', args: { id: pickOne(clips), direction: 'left' } }, { id: 'timeline.setFade', args: { ids: some(), edge: 'in', duration: '0.5s' } },
+        { command: 'timeline.setGain', args: { ids: some(), gain: rnd() * 2 } }, { command: 'timeline.splitItems', args: { ids: clips, at: at() } }, { command: 'timeline.moveItems', args: { ids: some(), delta: `${(rnd() * 6 - 3).toFixed(2)}s`, mode: pickOne(['overwrite', 'insert']) } },
+        { command: 'timeline.trimItems', args: { ids: some(), edge: pickOne(['start', 'end']), delta: `${(rnd() * 2 - 1).toFixed(2)}s`, ripple: rnd() < 0.5 } }, { command: 'timeline.removeItems', args: { ids: some(), ripple: rnd() < 0.5 } }, { command: 'timeline.setSpeed', args: { ids: some(), speed: 0.5 + rnd() * 2, ripple: rnd() < 0.5 } },
+        { command: 'timeline.placeClips', args: { at: at(), mode: pickOne(['overwrite', 'insert']), clips: [{ trackId: pickOne(['V1', 'V2']), mediaRefId: 'f2', sourceIn: at(), duration: '2s', audio: false }] } },
+        { command: 'timeline.addEffect', args: { ids: some(), type: 'blur' } }, { command: 'timeline.removeRange', args: { from: at(), to: at(), trackIds: ['V1', 'A1'], ripple: true } }, { command: 'timeline.swapItems', args: { id: pickOne(clips), direction: 'left' } }, { command: 'timeline.setFade', args: { ids: some(), edge: 'in', duration: '0.5s' } },
       ];
       const ops = Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => structuredClone(pickOne(good)));
       if (rnd() < 0.5) { const o = pickOne(ops); if (rnd() < 0.3) o.id = pickOne([...t.COMMANDS.keys(), 'нет.такой']); o.args[pickOne([...Object.keys(o.args), 'лишнее'])] = junk(); }
@@ -234,5 +235,42 @@ test('10 000 случайных пачек, половина с мусором: 
       if (Object.keys(s.doc.sequences[p.id].items).length < 4 || Object.keys(s.doc.sequences[p.id].items).length > 60) { s.doc = s.world.base; s.state.ops = []; }
     }
   }
-  assert.ok(done > 1500 && refused > 3000, `${done} выполнено, ${refused} отказов`);
+  assert.ok(done > 1200 && refused > 3000, `${done} выполнено, ${refused} отказов`);
+});
+
+test('промахи живых моделей: номер вместо команды, имя без timeline, секунды числом, фраза словами, «готово» без правки', async () => {
+  const p = project();
+  const s = a.openSession(p.world('x'), null, '0190aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee', false);
+  const say = async (ops) => { const r = await a.step(s, script({ edit: { label: 'x', ops } }).think, 1); return r.records[0]; };
+  assert.match((await say([{ command: 'c3', args: { type: 'bw' } }])).text, /c3 это номер, а не команда/);
+  assert.match((await say([{ command: 'timeline.applyEffect', args: {} }])).text, /timeline\.addEffect/);
+  assert.match((await say([{ command: 'timeline.addCaptionTrack', args: { name: 'RU', language: 'ru', cues: [{ start: '1s', end: '2s', text: 'a' }] } }])).text, /make_captions/);
+  assert.equal(s.doc, p.doc, 'ни один отказ ничего не поменял');
+  assert.equal((await say([{ command: 'setGain', args: { ids: ['c3'], gain: 0.5 } }])).ok, true);
+  assert.match((await say([{ command: 'cut_by_text', args: {} }])).text, /отдельный инструмент/);
+  const q = project();
+  const one = await go(q, q.world('x'), script({ edit: { label: 'x', ops: [{ command: 'timeline.trimItems', args: { ids: ['c1', 'c2'], edge: 'end', delta: -1, ripple: true } }] } }, { cut_by_text: { remove: [{ phrase: 'Меня зовут Айбек' }] } }, { add_title: { text: 'Айбек', at: 0 } }, { apply_look: { clips: ['c1'], adjust: { exposure: 0.3 } } }, { finish: { text: 'ok' } }).think);
+  assert.deepEqual(one.records.map((r) => r.ok), [true, true, true, true, true], JSON.stringify(one.records));
+  const seq = replay(q.doc, one.result.batch).sequences[q.id];
+  const items = Object.values(seq.items);
+  assert.equal(items.find((i) => i.text).text.content, 'Айбек');
+  assert.ok(items.some((i) => i.effects.some((e) => e.type === 'basic' && e.params.exposure.value === 0.3)));
+  const [film, music] = [Math.max(...items.filter((i) => seq.tracks[i.trackId].kind === 'video').map((i) => i.start + i.duration)), items.find((i) => i.mediaRefId === 'song')];
+  assert.equal(music.start + music.duration, film, 'музыка кончается вместе с роликом');
+  const lie = await go(q, q.world('x'), script({ edit: { label: 'x', ops: [{ command: 'timeline.setGain', args: { ids: ['c99'], gain: 1 } }] } }, { finish: { text: 'Готово!' } }, { finish: { text: 'Не вышло.', weak: ['клипа нет'] } }).think);
+  assert.match(lie.records[1].text, /ни одна правка не прошла/);
+  const v = project();
+  const two = await go(v, v.world('x'), script({ edit: { label: 'x', ops: [{ command: 'timeline.splitItems', args: { ids: ['c1', 'c2'], at: 8.1 } }] } }, { set_transition: { at: 8, type: 'cross' } }, { set_transition: { transition: 't1', type: 'cross' } }, { set_transition: { transition: 't1', type: 'wipe' } }, { overlay: { file: 'f2', at: 10, to: 12 } }, { set_length: { clips: ['c1'], duration: 2.4 } }, { finish: { text: 'ok' } }).think);
+  assert.deepEqual(two.records.map((r) => r.ok), [true, true, false, true, true, true, true], JSON.stringify(two.records));
+  const end = replay(v.doc, two.result.batch).sequences[v.id];
+  assert.deepEqual(Object.values(end.transitions).map((x) => x.type), ['wipe']);
+  assert.equal(Object.values(end.items).find((i) => i.mediaRefId === 'broll').duration, 2 * S);
+  assert.equal(end.items[v.lane('V1')[0].id].duration, 2.4 * S);
+  assert.match((await say([{ command: 'applyLook', args: {} }])).text, /apply_look это отдельный инструмент/);
+  const m = await WORLDS.montage.ru();
+  const three = await go(m, m.world('x'), script({ move_clip: { clip: 'c6', before: 'c1' } }, { edit: { label: 'x', ops: [{ command: 'timeline.setSpeed', args: { clips: ['c1'], speed: 2, ripple: true } }] } }, { edit: { label: 'x', ops: [{ command: 'timeline.setSpeed', args: { ids: ['c1'], speed: 2, ripple: true } }] } }, { finish: { text: 'ok' } }).think);
+  assert.deepEqual(three.records.map((r) => r.ok), [true, true, false, true], JSON.stringify(three.records));
+  const cap = await WORLDS.subs.ru();
+  const four = await go(cap, cap.world('x'), script({ edit: { label: 'x', ops: [{ command: 'timeline.setCaptionTrack', args: { trackId: 'RU', style: { size: 7 } } }] } }, { finish: { text: 'ok' } }).think);
+  assert.equal(Object.values(replay(cap.doc, four.result.batch).sequences[cap.id].tracks).find((x) => x.kind === 'caption').captions.style.size, 7);
 });

@@ -1,11 +1,11 @@
 import { captionRules, checkMontage, heardItems, safeZone, type Problem } from '@editor/checks';
-import { fromDb, ROLE_TARGET, SPEECH_LANGUAGES, type AgentOp, type ProjectDoc, type Sequence, type SpeechLanguage, type Tick } from '@editor/schema';
+import { defaultGraphic, defaultStyle, defaultText, EFFECTS, fromDb, ROLE_TARGET, solid, TRANSITIONS, SPEECH_LANGUAGES, type AgentOp, type ProjectDoc, type Sequence, type SpeechLanguage, type Tick } from '@editor/schema';
 import { backgroundTracks, captionsFrom, captionSteps, captionTracks, fillersOf, findWords, pausesOf, saidOn, spanOf, spansOfWords, union, type Said, type Step } from '@editor/speech';
-import { CommandError, COMMANDS, endOf, execute, printOf, subjectsFor } from '@editor/timeline';
+import { CommandError, COMMANDS, endOf, execute, expand, printOf, subjectsFor } from '@editor/timeline';
 import { z } from 'zod';
 import { looksText } from './catalog.js';
 import { compare, filmEnd } from './changes.js';
-import { breachOf, CLOSED } from './policy.js';
+import { breachOf, CLOSED, OPEN } from './policy.js';
 import { fileLines, partLine, safe, sec, takesOf, timelineText, tokens } from './view.js';
 import type { AgentTool, Part, Session, ToolResult } from './types.js';
 
@@ -13,6 +13,8 @@ const S = 240_000;
 /** Моменты и длины модель пишет секундами: "12.5s" или 12.5. */
 const time = z.union([z.number(), z.string()]).transform((v, c) => { const n = typeof v === 'number' ? v : Number(v.replace(/s$/, '')); if (!Number.isFinite(n) || n < 0) { c.addIssue({ code: 'custom', message: 'время в секундах, например "12.5s"' }); return z.NEVER; } return Math.round(n * S); }).describe('Секунды: "12.5s"');
 const ref = (what: string) => z.string().min(1).max(40).describe(what);
+/** Фразу модель иногда называет словами, а не номером: понимаем и так. */
+const saying = (what: string) => z.string().min(1).max(500).describe(what);
 const tool = <A>(t: AgentTool<A>): AgentTool => t as unknown as AgentTool;
 const no = (reason: string, ...fixes: string[]): ToolResult => ({ ok: false, reason, fixes });
 const ok = (text: string, edited = false): ToolResult => ({ ok: true, text, ...(edited ? { edited } : {}) });
@@ -53,43 +55,64 @@ export function perform(s: Session, steps: { id: string; args: unknown }[], labe
       throw e;
     }
   }
+  // Лишние поля схема молча выбрасывает, и команда проходит вхолостую. «Готово» здесь было бы неправдой.
+  if (made.length && JSON.stringify(doc.sequences[id]) === JSON.stringify(seqOf(s))) return no('команда прошла, но ничего не изменила', 'Проверьте имена полей по описанию команды.');
   if (!made.length) return no('Ничего не изменилось', ...HINTS.NOTHING!);
   const breach = breachOf(s.doc, doc, id, new Set(s.world.focus.protect));
   if (breach) return no(`${breach.reason}${breach.at ? ` (${s.refs.short(breach.at, 'c')})` : ''}`, ...(HINTS[breach.reason] ?? []));
   const d = compare(s.doc, doc, id);
+  const [was, now] = [seqOf(s).items, doc.sequences[id]!.items];
+  const gone = Object.keys(was).filter((i) => !now[i]).slice(0, 20).map((i) => s.refs.short(i, 'c'));
+  // Клип, который накрыли другим, пропадает молча. Модель должна это увидеть.
+  const covered = gone.length && !steps.some((x) => /remove|cut|flatten/i.test(x.id)) ? ` Внимание: пропали ${gone.join(', ')}, их накрыла правка. Не просили: верните.` : '';
+  const bare = Object.keys(seqOf(s).transitions).length > Object.keys(doc.sequences[id]!.transitions).length ? ' Переход убран, на его месте прямая склейка. Просили заменить: поставьте другой через set_transition.' : '';
   s.doc = doc;
   s.state.ops.push(...made);
   s.state.print = printOf(s.world.base, doc, id);
   s.state.labels.push(label);
   s.refs.learn(doc, id);
   const fresh = d.touched.slice(0, 40).map((i) => s.refs.short(i, 'c')).join(', ');
-  return ok(`Готово: ${label}. Клипов добавлено ${d.added}, убрано ${d.removed}, изменено ${d.changed}. Длина ${d.length ? `${d.length > 0 ? '+' : '−'}${sec(Math.abs(d.length))}` : 'прежняя'}.${fresh ? ` Затронуты: ${fresh}.` : ''}`, true);
+  return ok(`Готово: ${label}. Клипов добавлено ${d.added}, убрано ${d.removed}, изменено ${d.changed}. Длина ${d.length ? `${d.length > 0 ? '+' : '−'}${sec(Math.abs(d.length))}` : 'прежняя'}.${fresh ? ` Затронуты: ${fresh}.` : ''}${covered}${bare}`, true);
 }
 const performSteps = (s: Session, steps: Step[], label: string) => perform(s, steps.map((x) => ({ id: x.command.id, args: x.args })), label);
 const needSpeech = (s: Session): ToolResult => no('На таймлайне нет расшифрованной речи', s.world.files.some((f) => !f.speech) ? 'Запустите start_job {kind: "speech"} для нужных файлов.' : 'В этих файлах речи нет.');
 const tracksOf = (s: Session, words: readonly Said[]) => [...new Set(words.map((w) => seqOf(s).items[w.itemId]?.trackId).filter((x) => x !== undefined))];
 
 /**
- * Вырезает куски, а музыка остаётся на месте. Если она кончалась вместе с роликом, пусть кончается вместе с ним и теперь:
- * иначе после последнего слова останется чёрный кадр с музыкой.
+ * Ролик стал короче, а музыка кончалась вместе с ним: пусть кончается вместе с ним и теперь.
+ * Иначе после последнего кадра останется чёрный экран с музыкой, и модель начинает его чинить, ломая соседние клипы.
  */
-function cutRanges(s: Session, ranges: { from: Tick; to: Tick }[], words: readonly Said[], keep: string[], label: string): ToolResult {
+function withTail(s: Session, steps: { id: string; args: unknown }[]): { id: string; args: unknown }[] {
   const seq = seqOf(s);
-  const id = seq.id;
-  const first = { id: 'timeline.removeRanges', args: { ranges, trackIds: tracksOf(s, words), keep } };
   const end = filmEnd(seq);
-  const tail = Object.values(seq.items).filter((i) => keep.includes(i.trackId) && !seq.tracks[i.trackId]!.locked && !s.world.focus.protect.includes(i.id) && i.start < end && endOf(i) >= end - S / 10).map((i) => i.id);
-  if (!tail.length) return perform(s, [first], label);
-  let after: Sequence;
-  try { after = execute(s.doc, COMMANDS.get(first.id)!, { ...first.args, sequenceId: id } as never, 'проба').sequences[id]!; } catch { return perform(s, [first], label); }
+  const back = new Set(backgroundTracks(seq, s.world.transcripts));
+  const tail = Object.values(seq.items).filter((i) => back.has(i.trackId) && !seq.tracks[i.trackId]!.locked && !s.world.focus.protect.includes(i.id) && i.start < end && endOf(i) >= end - S / 10);
+  if (!tail.length) return steps;
+  let doc: ProjectDoc = s.doc;
+  try { for (const [n, x] of steps.entries()) doc = execute(doc, COMMANDS.get(x.id)!, { ...(x.args as object), sequenceId: seq.id } as never, `проба.${n}`); } catch { return steps; }
+  const after = doc.sequences[seq.id];
+  if (!after) return steps;
   const now = filmEnd(after);
-  const trims = tail.flatMap((i) => { const item = after.items[i]; return item && endOf(item) > now && item.start < now ? [{ id: 'timeline.trimItems', args: { ids: [i], edge: 'end', delta: now - endOf(item), ripple: false } }] : []; });
-  return perform(s, [first, ...trims], label);
+  // Музыку правили сами: значит, так и просили.
+  return now >= end ? steps : [...steps, ...tail.flatMap((i) => { const x = after.items[i.id]; return x && x.start === i.start && x.duration === i.duration && endOf(x) > now && x.start < now ? [{ id: 'timeline.trimItems', args: { ids: [i.id], edge: 'end', delta: now - endOf(x), ripple: false } }] : []; })];
+}
+const cutRanges = (s: Session, ranges: { from: Tick; to: Tick }[], words: readonly Said[], keep: string[], label: string): ToolResult =>
+  perform(s, withTail(s, [{ id: 'timeline.removeRanges', args: { ranges, trackIds: tracksOf(s, words), keep } }]), label);
+
+const plain = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function byWords(s: Session, words: readonly Said[], text: string): Part | 'several' | undefined {
+  const want = plain(text);
+  if (want.length < 4) return undefined;
+  const all = s.world.parts.filter((p) => p.kind === 'phrase' && words.some((w) => w.mediaRefId === p.mediaRefId));
+  const same = all.filter((p) => plain(p.text) === want);
+  const near = same.length ? same : all.filter((p) => plain(p.text).includes(want));
+  return near.length > 1 ? 'several' : near[0];
 }
 
 /** Номера слов на таймлайне, которые закрывает фраза или её кусок quote. */
 function pick(s: Session, words: readonly Said[], phrase: string, quote?: string): number[] | string {
-  const p = partOf(s, phrase);
+  const p = partOf(s, phrase) ?? byWords(s, words, phrase);
+  if (p === 'several') return `таких фраз несколько, назовите номер: «${phrase}»`;
   if (!p || p.kind !== 'phrase' || !p.meta.words) return `фразы ${phrase} нет`;
   const [a, b] = p.meta.words;
   let own = words.flatMap((w, n) => (w.mediaRefId === p.mediaRefId && w.index >= a && w.index < b ? [n] : []));
@@ -118,7 +141,30 @@ export function newProblems(s: Session): Problem[] {
   // Клип разрезали: у замечания новый клип, но самих замечаний больше не стало.
   return now.filter((p) => !known.has(keyOf(p)) && total.get(p.key)! > (was.get(p.key) ?? 0));
 }
-export const problemLine = (s: Session, p: Problem) => `${p.rule} ${p.key}${p.at !== undefined ? ` в ${sec(p.at)}` : ''}${p.itemId ? ` ${s.refs.short(p.itemId, 'c')}` : ''}${p.values ? ` ${JSON.stringify(p.values)}` : ''}${p.fix ? ` · исправит edit: ${JSON.stringify(s.refs.encode(p.fix, seqOf(s)))}` : ''}`;
+export const problemLine = (s: Session, p: Problem) => `${p.rule} ${p.key}${p.at !== undefined ? ` в ${sec(p.at)}` : ''}${p.itemId ? ` ${s.refs.short(p.itemId, 'c')}` : ''}${p.values ? ` ${JSON.stringify(p.values)}` : ''}${p.fix ? ` · исправит edit: ${JSON.stringify(p.fix.map((f) => ({ command: f.id, args: s.refs.encode(f.args, seqOf(s)) })))}` : p.key === 'gap' ? ' · чёрный экран. Сомкнуть: edit timeline.closeGaps {trackId: "V1", at: null}' : ''}`;
+
+const bald = (x: string) => x.replace(/^timeline\./, '').replace(/[^a-zA-Z]/g, '').toLowerCase();
+const toolOf = (said: string): string | undefined => TOOLS.find((t) => bald(said).startsWith(bald(t.name)) && t.name !== 'edit')?.name;
+/** Похожие имена: модель часто помнит смысл команды, но не точное имя. */
+function alike(name: string): string {
+  const words = name.replace(/^timeline\./, '').split(/(?=[A-Z])|[^a-zA-Z]/).map((w) => w.toLowerCase()).filter((w) => w.length > 2);
+  const near = OPEN.map((c) => ({ id: c.id, n: words.filter((w) => c.id.toLowerCase().includes(w)).length })).filter((x) => x.n).sort((a, b) => b.n - a.n).slice(0, 5);
+  return near.length ? ` Похожие: ${near.map((x) => x.id).join(', ')}.` : '';
+}
+
+/** Свободная видеодорожка над всем, что видно на отрезке. Нет такой: добавляет. */
+function freeAbove(s: Session, from: Tick, to: Tick): string | ToolResult {
+  const free = () => {
+    const seq = seqOf(s);
+    const tracks = seq.trackOrder.filter((t) => seq.tracks[t]!.kind === 'video');
+    const top = Math.max(-1, ...Object.values(seq.items).filter((i) => i.start < to && endOf(i) > from).map((i) => tracks.indexOf(i.trackId)));
+    return tracks.slice(top + 1).find((t) => !seq.tracks[t]!.locked && !seq.tracks[t]!.hidden);
+  };
+  const now = free();
+  if (now) return now;
+  const r = perform(s, [{ id: 'timeline.addTrack', args: { kind: 'video' } }], 'новая дорожка');
+  return free() ?? ('ok' in r && !r.ok ? r : no('нет свободной дорожки', 'Скажите об этом человеку.'));
+}
 
 const FORMATS = { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080], '4:5': [1080, 1350] } as const;
 
@@ -180,21 +226,89 @@ export const TOOLS: AgentTool[] = [
     run(s, a) { s.state.plan = a.steps; return ok('План записан.'); },
   }),
   tool({
-    name: 'edit', about: 'Пачка команд редактора. Выполняется вся или не выполняется ничего. Время в аргументах строкой: "12.5s".', access: 'edit',
-    args: z.object({ label: z.string().min(1).max(80).describe('Что сделано, коротко, на языке человека: «Заменил переход»'), ops: z.array(z.object({ id: z.string().max(80), args: z.record(z.string(), z.unknown()) })).min(1).max(200) }),
+    name: 'edit', about: 'Пачка команд редактора. Выполняется вся или не выполняется ничего. Время в аргументах строкой: "12.5s". Пример: {command: "timeline.setGain", args: {ids: ["c3"], gain: 0.5}}.', access: 'edit',
+    args: z.object({ label: z.string().min(1).max(80).describe('Что сделано, коротко, на языке человека: «Заменил переход»'), ops: z.array(z.object({ command: z.string().max(80).describe('Имя команды из списка в правилах, например timeline.addEffect. Не номер клипа: клипы пишутся в args'), args: z.record(z.string(), z.unknown()).describe('Аргументы команды: {ids: ["c3"], type: "blur"}') })).min(1).max(200) }),
     run(s, a) {
       const seq = seqOf(s);
-      const steps = a.ops.map((o) => ({ id: o.id, args: fill(seq, o.id, s.refs.decode(o.args, seq) as Record<string, unknown>) }));
+      const named = a.ops.map((o) => ({ id: COMMANDS.has(o.command) ? o.command : `timeline.${o.command}`, args: o.args, said: o.command }));
+      const odd = named.find((o) => !COMMANDS.has(o.id));
+      if (odd) return no(`${odd.said}: нет такой команды`, ...(toolOf(odd.said) ? [`${toolOf(odd.said)} это отдельный инструмент, а не команда: вызовите его напрямую, без edit.`] : /^[a-z]\d+$/.test(odd.said) ? [`${odd.said} это номер, а не команда. Напишите {command: "имя из списка в правилах", args: {ids: ["${odd.said}"], …}}.`] : [`Возьмите команду из списка в правилах.${alike(odd.said)}`]));
+      if (named.some((o) => o.id === 'timeline.addCaptionTrack' && (o.args.cues as unknown[] | undefined)?.length) && wordsOf(s).length) return no('субтитры из речи так не делают', 'Вызовите make_captions: он возьмёт точное время каждого слова.');
+      const steps = named.map((o) => ({ id: o.id, args: fill(s, o.id, s.refs.decode(o.args, seq, o.id) as Record<string, unknown>) }));
       const closed = steps.find((x) => CLOSED.has(x.id));
       if (closed) return no(`${closed.id}: CLOSED`, ...HINTS.CLOSED!, ...(closed.id === 'timeline.reframe' ? ['Для размера кадра есть инструмент reframe.'] : []));
-      return perform(s, steps, a.label);
+      return perform(s, withTail(s, steps), a.label);
+    },
+  }),
+  tool({
+    name: 'add_title', about: 'Титр: текст поверх картинки. Дорожку выбирает сам.', access: 'edit',
+    args: z.object({
+      text: z.string().min(1).max(500), at: time, duration: time.default(3 * S), place: z.enum(['center', 'lower', 'top']).default('center').describe('lower: внизу слева, для имени и должности'),
+      size: z.number().min(1).max(30).default(8).describe('Размер, % высоты кадра'), color: z.string().regex(/^#[0-9a-f]{6}$/i).default('#ffffff'),
+    }),
+    run(s, a) {
+      const trackId = freeAbove(s, a.at, a.at + a.duration);
+      if (typeof trackId !== 'string') return trackId;
+      const spot = { center: {}, lower: { x: 0.3, y: 0.8 }, top: { y: 0.15 } }[a.place];
+      return perform(s, [{ id: 'timeline.addGraphic', args: { trackId, at: a.at, duration: a.duration, text: defaultText(a.text, { style: defaultStyle({ size: a.size, fill: solid(a.color) }) }), graphic: defaultGraphic(), ...spot } }], 'добавил титр');
+    },
+  }),
+  tool({
+    name: 'overlay', about: 'Перебивка: показать кадры файла поверх ролика на отрезке. Речь и длина ролика не меняются.', access: 'edit',
+    args: z.object({ file: ref('Файл, f2'), at: time.describe('Где в ролике начать, "12.5s"'), to: time.describe('Где в ролике закончить'), from: time.default(0).describe('С какого места файла') }),
+    run(s, a) {
+      const f = fileOf(s, a.file);
+      if (!f) return no(`файла ${a.file} нет`, 'Номера файлов есть в read_project.');
+      if (a.to <= a.at) return no('конец раньше начала', 'at и to это места в ролике.');
+      const trackId = freeAbove(s, a.at, a.to);
+      if (typeof trackId !== 'string') return trackId;
+      return perform(s, [{ id: 'timeline.placeClips', args: { at: a.at, mode: 'overwrite', clips: [{ trackId, mediaRefId: f.id, sourceIn: a.from, duration: a.to - a.at, audio: false }] } }], 'поставил перебивку');
+    },
+  }),
+  tool({
+    name: 'set_length', about: 'Делает клип ровно такой длины: подрезает или вытягивает конец, остальные клипы сдвигаются следом. Скорость не меняется.', access: 'edit',
+    args: z.object({ clips: z.array(ref('Клип, c3')).min(1).max(500), duration: time.describe('Новая длина клипа, "2s"') }),
+    run(s, a) {
+      const seq = seqOf(s);
+      const ids = a.clips.map((c) => s.refs.real(c)).filter((x): x is string => !!x && !!seq.items[x]);
+      if (!ids.length) return no('таких клипов нет', ...HINTS.NOT_FOUND!);
+      const steps = ids.map((i) => ({ i, delta: a.duration - seq.items[i]!.duration })).filter((x) => x.delta).map(({ i, delta }) => ({ id: 'timeline.trimItems', args: { ids: expand(seq, [i]), edge: 'end', delta, ripple: true } }));
+      return steps.length ? perform(s, withTail(s, steps), 'поменял длину клипа') : no('клип уже такой длины');
+    },
+  }),
+  tool({
+    name: 'move_clip', about: 'Переставляет клип: ставит его перед другим, остальные раздвигаются. Поставить первым: before это нынешний первый клип.', access: 'edit',
+    args: z.object({ clip: ref('Какой клип, c6'), before: ref('Перед каким, c1. Нет: в конец').optional() }),
+    run(s, a) {
+      const seq = seqOf(s);
+      const [clip, goal] = [seq.items[s.refs.real(a.clip) ?? ''], a.before ? seq.items[s.refs.real(a.before) ?? ''] : undefined];
+      if (!clip || (a.before && !goal)) return no('такого клипа нет', ...HINTS.NOT_FOUND!);
+      const own = expand(seq, [clip.id]).map((i) => seq.items[i]!.trackId);
+      const at = goal?.start ?? Math.max(...Object.values(seq.items).filter((i) => i.trackId === clip.trackId).map(endOf));
+      return perform(s, [{ id: 'timeline.moveRange', args: { from: clip.start, to: endOf(clip), at, trackIds: [...new Set(own)], keep: backgroundTracks(seq, s.world.transcripts).filter((t) => !own.includes(t)) } }], 'переставил клип');
+    },
+  }),
+  tool({
+    name: 'set_transition', about: 'Ставит переход на склейку или меняет тот, что там стоит. Просят заменить переход: возьмите его номер и другой type.', access: 'edit',
+    args: z.object({ transition: ref('Номер перехода, t1').optional(), at: time.optional().describe('Или место склейки'), type: z.enum(Object.keys(TRANSITIONS) as [string, ...string[]]), duration: time.optional() }),
+    run(s, a) {
+      const seq = seqOf(s);
+      const cuts = Object.values(seq.items).filter((i) => seq.tracks[i.trackId]!.kind === 'video' && !seq.tracks[i.trackId]!.locked).flatMap((i) => { const n = Object.values(seq.items).find((x) => x.trackId === i.trackId && x.start === endOf(i)); return n ? [{ trackId: i.trackId, fromItemId: i.id, toItemId: n.id, at: endOf(i) }] : []; });
+      const cut = a.at === undefined ? undefined : cuts.sort((x, y) => Math.abs(x.at - a.at!) - Math.abs(y.at - a.at!))[0];
+      const old = a.transition ? seq.transitions[s.refs.real(a.transition) ?? ''] : cut && Object.values(seq.transitions).find((t) => t.fromItemId === cut.fromItemId && t.toItemId === cut.toItemId);
+      if (old) {
+        if (old.type === a.type && a.duration === undefined) return no(`здесь уже стоит ${a.type}`, 'Возьмите другой type.');
+        return perform(s, [{ id: 'timeline.updateTransition', args: { transitionId: old.id, type: a.type, ...(a.duration ? { duration: a.duration } : {}) } }], 'заменил переход');
+      }
+      if (!cut) return no(a.transition ? `перехода ${a.transition} нет` : 'не сказано, где ставить', 'Назовите transition или at: место склейки.');
+      return perform(s, [{ id: 'timeline.addTransition', args: { cuts: [{ trackId: cut.trackId, fromItemId: cut.fromItemId, toItemId: cut.toItemId }], type: a.type, duration: a.duration ?? S, align: 'center', missing: 'repeat' } }], 'поставил переход');
     },
   }),
   tool({
     name: 'cut_by_text', about: 'Монтаж по словам: удалить фразы, оставить только их или переставить. Край режется по границе слова, музыка остаётся на месте.', access: 'edit',
     args: z.object({
-      remove: z.array(z.object({ phrase: ref('Фраза, p12'), quote: z.string().max(500).optional().describe('Только эти слова фразы, дословно') })).max(500).optional(), keep: z.array(ref('Фраза')).max(500).optional().describe('Оставить только эти фразы, остальную речь вырезать'),
-      move: z.object({ phrase: ref('Какую'), before: ref('Перед какой') }).optional(), reason: z.string().max(300).optional(),
+      remove: z.array(z.object({ phrase: saying('Фраза, p12'), quote: z.string().max(500).optional().describe('Только эти слова фразы, дословно') })).max(500).optional(), keep: z.array(saying('Фраза, p12')).max(500).optional().describe('Оставить только эти фразы, остальную речь вырезать'),
+      move: z.object({ phrase: saying('Какую, p12'), before: saying('Перед какой, p3') }).optional(), reason: z.string().max(300).optional(),
     }),
     run(s, a) {
       const words = wordsOf(s);
@@ -222,7 +336,7 @@ export const TOOLS: AgentTool[] = [
   }),
   tool({
     name: 'remove_pauses', about: 'Паузы длиннее min и слова-паразиты. Сначала list: true покажет, что нашлось, потом list: false вырежет.', access: 'edit',
-    args: z.object({ list: z.boolean(), min: time.default(0.8 * S), keep: time.default(0.2 * S), pauses: z.boolean().default(true), fillers: z.enum(['none', 'sounds', 'all']).default('sounds').describe('sounds: «э-э» и запинки. all: ещё «ну», «короче»'), from: time.optional(), to: time.optional() }),
+    args: z.object({ list: z.boolean(), min: time.default(0.8 * S).describe('Не меняйте, если человек не назвал длину'), keep: time.default(0.2 * S), pauses: z.boolean().default(true), fillers: z.enum(['none', 'sounds', 'all']).default('none').describe('Лишние слова, только если просят. sounds: «э-э» и запинки. all: ещё «ну», «короче»'), from: time.optional(), to: time.optional() }),
     run(s, a) {
       const words = wordsOf(s);
       if (!words.length) return needSpeech(s);
@@ -240,7 +354,7 @@ export const TOOLS: AgentTool[] = [
     },
   }),
   tool({
-    name: 'make_captions', about: 'Субтитры из расшифровки: строки и скорость чтения по правилам, безопасная зона.', access: 'edit',
+    name: 'make_captions', about: 'Просят субтитры: берите этот инструмент, а не edit. Делает их из готовой расшифровки: строки и скорость чтения по правилам, безопасная зона.', access: 'edit',
     args: z.object({ words: z.int().min(0).max(5).default(0).describe('По сколько слов разом, 0: фразами'), active: z.boolean().default(false).describe('Подсвечивать слово, которое звучит'), keywords: z.boolean().default(false).describe('Выделить важные слова'), size: z.number().min(1).max(20).optional().describe('Размер, % высоты кадра'), color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(), dock: z.enum(['top', 'center', 'bottom']).optional() }),
     run(s, a) {
       const words = wordsOf(s);
@@ -275,7 +389,7 @@ export const TOOLS: AgentTool[] = [
     },
   }),
   tool({
-    name: 'mix_audio', about: 'Громкость: выравнивает речь и приглушает музыку, пока говорят.', access: 'edit', args: z.object({ normalize: z.boolean().default(true), duck: z.boolean().default(true), depth: z.number().min(3).max(30).default(12).describe('На сколько дБ приглушить музыку') }),
+    name: 'mix_audio', about: 'Громкость: выравнивает речь и приглушает музыку, пока говорят.', access: 'edit', args: z.object({ normalize: z.boolean().default(false).describe('Выровнять громкость речи и музыки. Только если просят про громкость целиком'), duck: z.boolean().default(true).describe('Приглушать музыку под речью'), depth: z.number().min(3).max(30).default(12).describe('На сколько дБ приглушить музыку') }),
     run(s, a) {
       const seq = seqOf(s);
       const words = wordsOf(s);
@@ -303,11 +417,26 @@ export const TOOLS: AgentTool[] = [
     },
   }),
   tool({
-    name: 'apply_look', about: 'Цвет и вид на группу клипов: LUT, свой пресет или эффекты другого клипа.', access: 'edit', args: z.object({ clips: z.array(ref('Клип')).min(1).max(2000), lut: z.string().max(64).optional(), preset: z.string().max(64).optional(), like: ref('Клип-образец').optional(), strength: z.number().min(0).max(1).default(1) }),
+    name: 'apply_look', about: 'Цвет и вид на группу клипов: светлее, теплее, контрастнее (adjust), LUT, свой пресет или эффекты другого клипа.', access: 'edit', args: z.object({ clips: z.array(ref('Клип')).min(1).max(2000), lut: z.string().max(64).optional(), preset: z.string().max(64).optional(), like: ref('Клип-образец').optional(), adjust: z.object(Object.fromEntries(Object.entries(EFFECTS.basic!.params).flatMap(([k, d]) => (d.type === 'number' ? [[k, z.number().min(d.min).max(d.max).optional()]] : [])))).optional().describe('На сколько изменить нынешнее. exposure в ступенях: чуть светлее 0.3, заметно 0.8. Остальное от -100 до 100: чуть 15, заметно 40'), strength: z.number().min(0).max(1).default(1) }),
     run(s, a) {
       const seq = seqOf(s);
       const ids = a.clips.map((c) => s.refs.real(c)).filter((x): x is string => !!x && !!seq.items[x]);
       if (!ids.length) return no('таких клипов нет', ...HINTS.NOT_FOUND!);
+      const adjust = Object.entries((a.adjust ?? {}) as Record<string, number | undefined>).filter((x): x is [string, number] => !!x[1]);
+      if (adjust.length) {
+        const own = (i: string) => seq.items[i]!.effects.find((e) => e.type === 'basic' && e.enabled && !e.maskIds.length);
+        const bare = ids.filter((i) => !own(i));
+        const steps: { id: string; args: unknown }[] = bare.length ? [{ id: 'timeline.pasteEffects', args: { ids: bare, effects: [{ id: 'basic', type: 'basic', version: 1, enabled: true, params: Object.fromEntries(adjust.map(([k, v]) => [k, { value: v }])), maskIds: [], seed: 0 }] } }] : [];
+        for (const i of ids) {
+          const e = own(i);
+          if (!e) continue;
+          for (const [k, v] of adjust) {
+            const d = EFFECTS.basic!.params[k] as { min: number; max: number; value: number };
+            steps.push({ id: 'timeline.setProperty', args: { ids: [i], path: ['effects', e.id, 'params', k], value: Math.min(d.max, Math.max(d.min, Number(e.params[k]?.value ?? d.value) + v)), at: Math.max(seq.items[i]!.start, s.world.focus.playhead) } });
+          }
+        }
+        return perform(s, steps, 'поправил цвет');
+      }
       const from = a.like ? seq.items[s.refs.real(a.like) ?? ''] : undefined;
       if (from?.effects.length) return perform(s, [{ id: 'timeline.pasteEffects', args: { ids: ids.filter((i) => i !== from.id), effects: from.effects, masks: from.masks } }], 'перенёс вид клипа');
       const preset = s.world.presets.find((p) => p.id === a.preset);
@@ -321,6 +450,8 @@ export const TOOLS: AgentTool[] = [
     async run(s, a) {
       const files = a.files.map((f) => fileOf(s, f)).filter((f) => f !== undefined);
       if (!files.length) return no('таких файлов нет', 'Номера файлов есть в read_project.');
+      const ready = (f: (typeof files)[number]) => { const own = s.world.files.find((x) => x.mediaRefId === f.id); return a.kind === 'speech' ? own?.speech : own?.shots; };
+      if (files.every(ready)) return ok(`Уже готово. Читайте read_material {file: "${a.files[0]}", what: "${a.kind === 'speech' ? 'phrases' : 'shots'}"}.`);
       const r = await s.world.outside.startJob(a.kind, files.map((f) => f.id));
       if (r === 'started') return { wait: 'job' };
       if (r === 'done') return ok('Готово, материал обновлён. Перечитайте read_material или read_timeline.');
@@ -354,11 +485,14 @@ export const TOOLS: AgentTool[] = [
   tool({
     name: 'finish', about: 'Ответ человеку. Единственный способ закончить. Говорите только о том, что сделано и проверено.', access: 'talk',
     args: z.object({
-      text: z.string().min(1).max(3000).describe('Ответ на языке просьбы, коротко: что сделано и где'), places: z.array(z.object({ at: time, to: time.optional(), file: ref('Файл, если место в исходнике').optional(), label: z.string().max(120) })).max(30).default([]).describe('Места, на которые можно перейти'),
+      text: z.string().min(1).max(3000).regex(/\p{L}{2}/u, 'нужен ответ словами').describe('Ответ на языке просьбы, коротко: что сделано и где'), places: z.array(z.object({ at: time, to: time.optional(), file: ref('Файл, если место в исходнике').optional(), label: z.string().max(120) })).max(30).default([]).describe('Места, на которые можно перейти'),
       assumptions: z.array(z.string().max(300)).max(10).default([]).describe('Что решили сами'), weak: z.array(z.string().max(300)).max(10).default([]).describe('Что не вышло и что посмотреть глазами'),
-      decisions: z.array(z.object({ part: ref('Фраза или план'), use: z.boolean(), reason: z.string().max(300), instead: z.array(ref('Чем заменить')).max(3).default([]) })).max(300).default([]).describe('Почему взято или выброшено. Для отбора обязательно'), remember: z.string().max(300).nullable().default(null).describe('Правило на будущее, если человек просит делать так всегда. Запомнится после его согласия'),
+      decisions: z.array(z.object({ part: saying('Фраза или план, p12'), use: z.boolean(), reason: z.string().max(300), instead: z.array(ref('Чем заменить')).max(3).default([]) })).max(300).default([]).describe('Почему взято или выброшено. Для отбора обязательно'), remember: z.string().max(300).nullable().default(null).describe('Правило на будущее, если человек просит делать так всегда. Запомнится после его согласия'),
     }),
     run(s, a) {
+      // Все правки отказаны, а в ответе «готово»: человек поверит и не проверит.
+      const failed = !s.state.ops.length && s.state.messages.some((m) => m.content.some((b) => b.type === 'result' && b.error && EDITS.has(b.name)));
+      if (failed && !a.weak.length && s.state.rounds < 2) { s.state.rounds++; return no('ни одна правка не прошла, таймлайн прежний', 'Сделайте правку иначе. Не выходит: честно скажите, что не сделано, и напишите причину в weak.'); }
       const problems = s.state.ops.length ? newProblems(s) : [];
       const stop = problems.filter((p) => p.strict === 'stop');
       // Ассистент не говорит «готово», пока проверка не пройдена. Два круга на исправления, потом называем прямо.
@@ -373,6 +507,8 @@ export const TOOLS: AgentTool[] = [
   }),
 ];
 
+const EDITS: ReadonlySet<string> = new Set(TOOLS.filter((t) => t.access === 'edit').map((t) => t.name));
+
 /** Где фраза уже звучит на таймлайне: человеку нужен переход туда, а не в файл. */
 function wherePlayed(s: Session, p: Part): string {
   const seq = seqOf(s);
@@ -381,9 +517,30 @@ function wherePlayed(s: Session, p: Part): string {
 }
 
 /** Команда вида субтитров ждёт стиль целиком, а модель называет только то, что меняет. */
-function fill(seq: Sequence, id: string, args: Record<string, unknown>): Record<string, unknown> {
+const PAIRED: ReadonlySet<string> = new Set(['removeItems', 'moveItems', 'trimItems', 'splitItems', 'setSpeed', 'slipItems', 'slideItems', 'stretchItems'].map((x) => `timeline.${x}`));
+function fill(s: Session, id: string, args: Record<string, unknown>): Record<string, unknown> {
+  const seq = seqOf(s);
+  // В готовых инструментах поле зовётся clips, и модель переносит это имя сюда.
+  if (args.ids === undefined && Array.isArray(args.clips) && args.clips.every((x) => typeof x === 'string')) { const { clips, ...rest } = args; return fill(s, id, { ...rest, ids: clips }); }
+  // Музыка под монтажом остаётся на месте, как и в готовых инструментах.
+  if ((id === 'timeline.moveRange' || id === 'timeline.removeRanges') && args.keep === undefined) { const own = new Set(args.trackIds as string[] | undefined); return { ...args, keep: backgroundTracks(seq, s.world.transcripts).filter((t) => !own.has(t)) }; }
+  // Картинка и её звук едут вместе, как при работе мышью: иначе губы разойдутся со словами.
+  if (PAIRED.has(id) && Array.isArray(args.ids)) return { ...args, ids: expand(seq, args.ids as string[]) };
+  if (id === 'timeline.addTransition') return { duration: S, align: 'center', missing: 'repeat', ...args };
+  if (id === 'timeline.setFade' && args.duration === undefined) {
+    const own = (args.ids as string[] | undefined)?.map((i) => seq.items[i]?.audio?.[args.edge === 'in' ? 'fadeIn' : 'fadeOut'] ?? 0) ?? [];
+    return own.every((x) => !x) ? { ...args, duration: S } : args;
+  }
+  if (id === 'timeline.addGraphic') {
+    const t = args.text as { content?: unknown; style?: object } | undefined;
+    return { ...args, graphic: { ...defaultGraphic(), ...(args.graphic as object | undefined) }, ...(t ? { text: { ...defaultText(''), ...t, style: { ...defaultStyle(), ...t.style } } } : {}) };
+  }
   if (id !== 'timeline.setCaptionTrack') return args;
-  const style = args.style as { style?: object } | undefined;
+  // Размер и цвет букв лежат на уровень глубже, чем место и плашка.
+  const inner = Object.keys(defaultStyle());
+  const flat = (args.style ?? {}) as Record<string, unknown> & { style?: object };
+  const lifted = Object.fromEntries(Object.entries(flat).filter(([k]) => inner.includes(k)));
+  const style = Object.keys(lifted).length ? { ...Object.fromEntries(Object.entries(flat).filter(([k]) => !inner.includes(k))), style: { ...lifted, ...flat.style } } : (args.style as { style?: object } | undefined);
   const now = seq.tracks[String(args.trackId)]?.captions?.style;
   return style?.style && now ? { ...args, style: { ...style, style: { ...now, ...style.style } } } : args;
 }

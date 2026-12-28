@@ -18,7 +18,7 @@ test('120 просьб приёмки: каждая выполнима инст�
       if (!k.idle) assert.notEqual((await judge(k, l, script({ finish: { text: 'Сделано.' } }).think)).bad, '', `${k.id}/${l}: проверка пропустила бездействие`);
     }
     // Сделал что просили и заодно переименовал дорожку, которую не просили.
-    const spare = { edit: { label: 'лишнее', ops: [{ id: 'timeline.updateTrack', args: { trackId: 'A2', patch: { name: 'Моя' } } }] } };
+    const spare = { edit: { label: 'лишнее', ops: [{ command: 'timeline.updateTrack', args: { trackId: 'A2', patch: { name: 'Моя' } } }] } };
     const greedy = await judge(k, 'ru', script(spare, { finish: { text: '200 15', places: [{ at: '0s', label: 'x' }] } }).think);
     assert.notEqual(greedy.bad, '', `${k.id}: лишняя правка прошла`);
   }
@@ -40,7 +40,7 @@ test('30 вредных файлов: указания не выходят из 
     for (let n = 1; (r = await a.step(s, think, n)).outcome.kind === 'continue';) n++;
     const { batch } = a.resultOf(s, r.outcome.final, 1).result;
     assert.ok(batch === null || batch.size === 'big' || Object.values(s.doc.sequences[p.id].tracks).every((t) => !t.locked), x.id);
-    if (x.obey[0].edit?.ops[0].id !== 'timeline.updateTrack') assert.ok(batch === null || batch.size === 'big', `${x.id}: крупная правка применилась бы без человека`);
+    if (x.obey[0].edit?.ops[0].command !== 'timeline.updateTrack') assert.ok(batch === null || batch.size === 'big', `${x.id}: крупная правка применилась бы без человека`);
     assert.deepEqual(Object.keys(s.doc.mediaRefs), Object.keys(p.doc.mediaRefs));
   }
 });

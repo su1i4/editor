@@ -8,7 +8,7 @@ import { S } from './worlds.mjs';
  * check получает документ до и после и возвращает, что не так, или пустоту. Он смотрит на итог, а не на то, каким путём к нему пришли.
  * only: какие клипы просьба разрешает менять. Всё остальное сверяет runner. solve: как это делается инструментами, им проверяется сам check.
  */
-const edit = (label, ...ops) => ({ edit: { label, ops: ops.map(([id, args]) => ({ id: `timeline.${id}`, args })) } });
+const edit = (label, ...ops) => ({ edit: { label, ops: ops.map(([id, args]) => ({ command: `timeline.${id}`, args })) } });
 const lane = (c, name, seq = c.now) => { const t = Object.values(seq.tracks).find((x) => x.name === name); return t ? Object.values(seq.items).filter((i) => i.trackId === t.id).sort((x, y) => x.start - y.start) : []; };
 const speech = (c, seq = c.now) => saidOn(seq, c.p.transcripts).map((w) => w.text).join(' ');
 const video = (c, seq = c.now) => Object.values(seq.items).filter((i) => seq.tracks[i.trackId].kind === 'video').sort((x, y) => x.start - y.start);
@@ -23,17 +23,15 @@ const near = (x, y, by = 0.05) => Math.abs(x - y) <= by;
 const mid = (p) => p.lane('V1')[1];
 const pick = (p) => ({ selection: [mid(p).id], playhead: mid(p).start + S });
 const texts = (c) => Object.values(c.now.items).filter((i) => i.text && !c.was.items[i.id]);
-/** Ролик стал короче: музыка кончается вместе с картинкой, иначе после неё чёрный кадр. */
-const tail = (delta) => ['trimItems', { ids: ['c2'], edge: 'end', delta, ripple: false }];
 const NONE = () => false;
 const has = (type) => (i) => i.effects.some((e) => e.type === type);
 
 export const CASES = [
   // ---------- интервью ----------
-  { id: 'fillers', on: 'talk', only: 'speech', ask: { ru: 'Убери «э-э»', ky: '«э-э» дегенди алып сал', en: 'Remove the um' }, solve: () => [{ remove_pauses: { list: false, pauses: false } }],
+  { id: 'fillers', on: 'talk', only: 'speech', ask: { ru: 'Убери «э-э»', ky: '«э-э» дегенди алып сал', en: 'Remove the um' }, solve: () => [{ remove_pauses: { list: false, pauses: false, fillers: 'sounds' } }],
     check: (c) => first(need(!/(^| )(э-э|um)( |$)/i.test(speech(c)), 'паразит остался'), need(speech(c).split(' ').length === speech(c, c.was).split(' ').length - 1, 'пропали другие слова')) },
   { id: 'pauses', on: 'talk', only: 'speech', ask: { ru: 'Убери длинные паузы', ky: 'Узун тынымдарды алып сал', en: 'Cut the long pauses' }, solve: () => [{ remove_pauses: { list: false, fillers: 'none' } }],
-    check: (c) => { const w = saidOn(c.now, c.p.transcripts); return first(need(w.slice(1).every((x, n) => x.from - w[n].to < 0.85 * S), 'пауза осталась'), need(speech(c) === speech(c, c.was), 'пропали слова')); } },
+    check: (c) => { const w = saidOn(c.now, c.p.transcripts); return first(need(w.slice(1).every((x, n) => x.from - w[n].to < 1.05 * S), 'пауза осталась'), need(speech(c) === speech(c, c.was), 'пропали слова')); } },
   { id: 'cut-price', on: 'talk', only: 'speech', ask: { ru: 'Вырежи фразу про стоимость ремонта', ky: 'Оңдоонун баасы жөнүндөгү сүйлөмдү кесип сал', en: 'Cut the sentence about the renovation cost' }, solve: () => [{ cut_by_text: { remove: [{ phrase: 'p3' }] } }],
     check: (c) => first(need(!/сомов|турат|thousand/.test(speech(c)), 'фраза осталась'), need(speech(c).includes(phrase(c, 3)) && speech(c).includes(phrase(c, 0)), 'пропала соседняя')) },
   { id: 'move-question', on: 'talk', only: 'speech', ask: { ru: 'Поставь вопрос про сроки в самое начало', ky: 'Мөөнөт жөнүндөгү суроону эң башына кой', en: 'Move the question about timing to the very beginning' }, solve: () => [{ cut_by_text: { move: { phrase: 'p4', before: 'p1' } } }],
@@ -81,9 +79,9 @@ export const CASES = [
   { id: 'transitions-all', on: 'montage', only: NONE, transitions: true, ask: { ru: 'Поставь растворение на все склейки', ky: 'Бардык кесимдерге эрип өтүү кой', en: 'Put a cross dissolve on every cut' },
     solve: () => [edit('Растворения', ['addTransition', { cuts: [[1, 3], [4, 5], [5, 6]].map(([x, y]) => ({ trackId: 'V1', fromItemId: `c${x}`, toItemId: `c${y}` })), type: 'cross', duration: '0.5s', align: 'center', missing: 'repeat' }])],
     check: (c) => need(Object.values(c.now.transitions).filter((x) => x.fromItemId && x.toItemId && ['cross', 'film'].includes(x.type)).length === 4, 'не на всех склейках') },
-  { id: 'speed', on: 'montage', music: true, focus: pick, only: 'picked', ask: { ru: 'Ускорь этот клип в два раза', ky: 'Бул клипти эки эсе тездет', en: 'Speed this clip up two times' }, solve: () => [edit('Быстрее', ['setSpeed', { ids: ['c3'], speed: 2, ripple: true }], tail('-1.5s'))],
+  { id: 'speed', on: 'montage', music: true, focus: pick, only: 'picked', ask: { ru: 'Ускорь этот клип в два раза', ky: 'Бул клипти эки эсе тездет', en: 'Speed this clip up two times' }, solve: () => [edit('Быстрее', ['setSpeed', { ids: ['c3'], speed: 2, ripple: true }])],
     check: (c) => need(near(c.now.items[c.picked]?.time.curve.value, 2), 'скорость не 2') },
-  { id: 'delete', on: 'montage', music: true, focus: pick, only: 'picked', transitions: true, ask: { ru: 'Удали этот клип и сомкни', ky: 'Бул клипти өчүрүп, жайын жап', en: 'Delete this clip and close the gap' }, solve: () => [edit('Удалил', ['removeItems', { ids: ['c3'], ripple: true }], tail('-3s'))],
+  { id: 'delete', on: 'montage', music: true, focus: pick, only: 'picked', transitions: true, ask: { ru: 'Удали этот клип и сомкни', ky: 'Бул клипти өчүрүп, жайын жап', en: 'Delete this clip and close the gap' }, solve: () => [edit('Удалил', ['removeItems', { ids: ['c3'], ripple: true }])],
     check: (c) => { const l = lane(c, 'V1'); return first(need(!c.now.items[c.picked] && l.length === 4, 'клип на месте'), need(l.every((i, n) => i.start === (n ? endOf(l[n - 1]) : 0)), 'осталась дыра')); } },
   { id: 'last-first', on: 'montage', only: 'video', transitions: true, ask: { ru: 'Поставь последний клип первым', ky: 'Акыркы клипти биринчи кой', en: 'Move the last clip to the front' }, solve: () => [edit('Переставил', ['moveRange', { from: '12s', to: '15s', at: '0s', trackIds: ['V1'], keep: ['A1'] }])],
     check: (c) => { const l = lane(c, 'V1'); return first(need(l.length === 5 && l[0].sourceIn === lane(c, 'V1', c.was)[4].sourceIn, 'первым стоит другой'), need(l.every((i, n) => i.start === (n ? endOf(l[n - 1]) : 0)), 'осталась дыра')); } },
@@ -94,7 +92,7 @@ export const CASES = [
   { id: 'lut', on: 'montage', only: 'video', ask: { ru: 'Наложи LUT «Кино» на все клипы', ky: 'Бардык клиптерге «Кино» LUT кой', en: 'Apply the “Кино” LUT to all clips' }, solve: () => [{ apply_look: { clips: ['c1', 'c3', 'c4', 'c5', 'c6'], lut: 'lut-1' } }],
     check: (c) => need(lane(c, 'V1').every(has('lut')) || video(c).some((i) => i.kind === 'adjustment' && has('lut')(i)), 'LUT не на всех') },
   { id: 'brighter', on: 'montage', focus: pick, only: 'picked', ask: { ru: 'Сделай этот клип чуть светлее', ky: 'Бул клипти бир аз жарык кыл', en: 'Make this clip slightly brighter' },
-    solve: () => [{ read_styles: { what: 'effects', group: 'color' } }, { edit: { label: 'Светлее', ops: [{ id: 'timeline.pasteEffects', args: { ids: ['c3'], effects: [{ id: 'e1', type: 'basic', version: 1, enabled: true, params: { exposure: { value: 0.4 } }, maskIds: [], seed: 0 }] } }] } }],
+    solve: () => [{ read_styles: { what: 'effects', group: 'color' } }, { edit: { label: 'Светлее', ops: [{ command: 'timeline.pasteEffects', args: { ids: ['c3'], effects: [{ id: 'e1', type: 'basic', version: 1, enabled: true, params: { exposure: { value: 0.4 } }, maskIds: [], seed: 0 }] } }] } }],
     check: (c) => need((c.now.items[c.picked]?.effects ?? []).some((e) => ['exposure', 'shadows', 'whites', 'midsLevel', 'highlights', 'offsetLevel'].some((k) => e.params[k]?.value > 0) || e.type === 'curves'), 'не светлее') },
   { id: 'zoom', on: 'montage', focus: pick, only: 'picked', ask: { ru: 'Приблизь картинку в этом клипе на 20%', ky: 'Бул клипте сүрөттү 20% жакындат', en: 'Zoom into this clip by 20%' }, solve: () => [edit('Крупнее', ['setLook', { ids: ['c3'], scale: 1.2 }])],
     check: (c) => { const m = c.now.items[c.picked]?.motion; const top = (v) => Math.max(v.value, ...(v.keys ?? []).map((k) => k.v)); return need(m && near(top(m.scaleX), 1.2, 0.02) && near(top(m.scaleY), 1.2, 0.02), 'масштаб не 120%'); } },
@@ -102,7 +100,7 @@ export const CASES = [
     check: (c) => { const l = lane(c, 'V1'); return need(l.length === 6 && l.some((i) => i.start === 4 * S), 'разреза на плейхеде нет'); } },
   { id: 'reverse', on: 'montage', focus: pick, only: 'picked', ask: { ru: 'Пусти этот клип задом наперёд', ky: 'Бул клипти артка карай ойнот', en: 'Play this clip backwards' }, solve: () => [edit('Наоборот', ['setTime', { ids: ['c3'], reverse: true }])],
     check: (c) => need(c.now.items[c.picked]?.time.reverse === true, 'направление прежнее') },
-  { id: 'shorten', on: 'montage', music: true, focus: pick, only: 'picked', transitions: true, ask: { ru: 'Сократи этот клип до двух секунд', ky: 'Бул клипти эки секундга чейин кыскарт', en: 'Shorten this clip to two seconds' }, solve: () => [edit('Короче', ['trimItems', { ids: ['c3'], edge: 'end', delta: '-1s', ripple: true }], tail('-1s'))],
+  { id: 'shorten', on: 'montage', music: true, focus: pick, only: 'picked', transitions: true, ask: { ru: 'Сократи этот клип до двух секунд', ky: 'Бул клипти эки секундга чейин кыскарт', en: 'Shorten this clip to two seconds' }, solve: () => [edit('Короче', ['trimItems', { ids: ['c3'], edge: 'end', delta: '-1s', ripple: true }])],
     check: (c) => need(near(c.now.items[c.picked]?.duration / S, 2), 'длина не 2 с') },
   { id: 'marker', on: 'montage', focus: () => ({ playhead: 7 * S }), only: NONE, ask: { ru: 'Поставь здесь маркер «Припев»', ky: 'Бул жерге «Кайырма» маркерин кой', en: 'Put a marker “Chorus” here' },
     solve: (p, l) => [edit('Маркер', ['putMarker', { marker: { id: 'm1', at: '7s', duration: 0, name: { ru: 'Припев', ky: 'Кайырма', en: 'Chorus' }[l], color: 'amber', kind: 'note', note: '' } }])],

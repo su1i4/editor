@@ -96,7 +96,7 @@ const request = (p: P, text: string, o: Partial<CreateRun> = {}): CreateRun => (
 async function send(c: Client, p: P, body: CreateRun): Promise<Run> { const r = await c.post(`/projects/${p.id}/ai/runs`, body); assert.equal(r.status, 201, JSON.stringify(r.body)); return r.body; }
 const reach = (c: Client, p: P, id: string, ...status: Run['status'][]) => until(status.join(), async () => { const r = (await c.get(`/projects/${p.id}/ai/runs/${id}`)).body as Run; return status.includes(r.status) && r; });
 const credits = async (c: Client, p: P) => (await c.get(`/projects/${p.id}/ai`)).body.credits as number;
-const quiet = (gain = 0.5): Reply => ({ calls: [{ name: 'edit', args: { label: 'Тише', ops: [{ id: 'timeline.setGain', args: { ids: ['c2'], gain } }] } }] });
+const quiet = (gain = 0.5): Reply => ({ calls: [{ name: 'edit', args: { label: 'Тише', ops: [{ command: 'timeline.setGain', args: { ids: ['c2'], gain } }] } }] });
 const end = (text = 'Готово.', o = {}): Reply => ({ calls: [{ name: 'finish', args: { text, ...o } }] });
 
 test('«Без ИИ» по умолчанию: ни одного запроса к модели, пока человек сам не включил и не разрешил', async () => {

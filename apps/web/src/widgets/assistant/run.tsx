@@ -12,6 +12,8 @@ import { Button, FormError } from '@/shared/ui';
 
 const seconds = (t: number) => (t / 240_000).toFixed(1);
 /** Последние дела помощника, у которых есть своё название. Остальное: «Думаю». */
+/** Готовые инструменты правки: человеку довольно того, что таймлайн правится. */
+const EDITING = new Set(['add_title', 'overlay', 'set_length', 'move_clip', 'set_transition']);
 const DOING = new Set(['read_project', 'read_timeline', 'read_material', 'search', 'look', 'read_history', 'read_styles', 'write_plan', 'edit', 'cut_by_text', 'remove_pauses', 'make_captions', 'reframe', 'mix_audio', 'apply_look', 'check', 'finish']);
 
 export function RunCard({ project, run, readOnly, last }: { project: Project; run: Run; readOnly: boolean; last: boolean }) {
@@ -60,7 +62,7 @@ export function RunCard({ project, run, readOnly, last }: { project: Project; ru
         {openRun(run.status) && (
           <div className="flex items-center gap-2 text-sm text-muted" role="status">
             {run.status !== 'waiting' && <span className="size-2 animate-pulse rounded-full bg-accent" aria-hidden />}
-            <span className="min-w-0 flex-1">{run.status === 'queued' ? t('queued') : run.wait ? t(`wait.${run.wait}`) : t(run.doing && DOING.has(run.doing) ? `doing.${run.doing}` : 'thinking')}</span>
+            <span className="min-w-0 flex-1">{run.status === 'queued' ? t('queued') : run.wait ? t(`wait.${run.wait}`) : t(!run.doing ? 'thinking' : DOING.has(run.doing) ? `doing.${run.doing}` : EDITING.has(run.doing) ? 'doing.edit' : 'thinking')}</span>
             {!readOnly && <Button variant="quiet" className="min-h-7 px-2" disabled={busy} onClick={() => act(() => cancelRun(project.id, run.id))}>{t('stop')}</Button>}
           </div>
         )}

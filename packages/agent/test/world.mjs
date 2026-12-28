@@ -42,7 +42,7 @@ export function project(o = {}) {
       base: doc, text: text2, transcripts: { talk: tr }, parts,
       files: [{ mediaRefId: 'talk', width: 1920, height: 1080, lufs: -24, speech: true, shots: true, described: true, language: 'ru' }, { mediaRefId: 'broll', width: 1920, height: 1080, lufs: -30, speech: false, shots: true, described: true }, { mediaRefId: 'song', lufs: -9, speech: false, shots: true, described: true }],
       memory: [], history: [], decisions: [], luts: [{ id: 'lut-1', name: 'Кино' }], presets: [], fonts: [],
-      outside: { search: async () => [], frames: async () => [], timelineFrames: async () => [], startJob: async () => 'off' },
+      outside: { search: async (q) => { const words = q.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []; return parts.filter((x) => words.some((w) => x.text.toLowerCase().includes(w.length > 5 ? w.slice(0, -2) : w))); }, frames: async () => [], timelineFrames: async () => [], startJob: async () => 'off' },
       ...w,
       focus: { sequenceId: id, selection: [], playhead: 0, range: null, protect: [], ...w.focus },
     }),
