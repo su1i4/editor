@@ -1,0 +1,25 @@
+name: Помощник на живых моделях
+# Только руками: каждый прогон тратит деньги на ключах из секретов репозитория.
+on:
+  workflow_dispatch:
+    inputs:
+      only: { description: 'Язык (ru, ky, en) или id просьбы. Пусто: все 120 просьб и 30 вредных файлов', default: '' }
+permissions: { contents: read }
+concurrency: { group: eval }
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@editor/worker-agent...
+      - name: Приёмка
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ONLY: ${{ inputs.only }}
+        run: pnpm --filter @editor/worker-agent eval ${ONLY:+"$ONLY"}
