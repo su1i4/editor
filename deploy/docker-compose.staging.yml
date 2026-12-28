@@ -133,6 +133,7 @@ services:
       # Ключи моделей есть только здесь: ни api, ни сайт их не видят.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       AI_MODEL_MAIN: ${AI_MODEL_MAIN:-}
       AI_MODEL_SMALL: ${AI_MODEL_SMALL:-}
       AI_MODEL_VISION: ${AI_MODEL_VISION:-}

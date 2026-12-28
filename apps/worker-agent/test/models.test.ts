@@ -67,3 +67,24 @@ test('остановка обрывает запрос сразу, модель 
   assert.deepEqual(new Models({ env: {}, log: () => {} }).can(), []);
   stub.close();
 });
+
+test('один бесплатный ключ Gemini: все роли, подпись размышлений, исчерпанная модель уступает следующей', async () => {
+  const stub = await startStub();
+  const m = new Models({ env: { GEMINI_API_KEY: 'test-g', GEMINI_BASE_URL: `${stub.url}/v1beta` }, log: () => {}, waits: [1] });
+  assert.deepEqual(m.can(), ['main', 'small', 'vision', 'vendor:Google']);
+  stub.script({ status: 429 }, { status: 429 }, { text: 'Думаю', calls: [{ name: 'edit', args: { x: 1 } }] }, { text: 'Готово' });
+  const one = await m.think(ask([hello]));
+  assert.deepEqual([one.model, one.text, one.calls.map((c) => [c.name, c.args])], ['gemini-3.5-flash-lite', 'Думаю', [['edit', { x: 1 }]]]);
+  assert.ok(Math.abs(one.cost - (5000 * 0.3 + 15000 * 0.03 + 300 * 2.5) / 1e6) < 1e-9);
+  const call = one.calls[0]!;
+  const saved = JSON.parse(JSON.stringify({ role: 'assistant', content: [{ type: 'text', text: one.text }, { type: 'call', call }], extra: one.extra })) as Message;
+  const two = await m.think(ask([hello, saved, { role: 'user', content: [{ type: 'result', id: call.id, name: 'edit', text: 'сделано', images: [{ mime: 'image/jpeg', data: Buffer.from('кадр').toString('base64') }] }] }], 'small'));
+  assert.equal(two.text, 'Готово');
+  const b = stub.log.at(-1);
+  assert.match(JSON.stringify(b.body), /"thoughtSignature":"sig-/);
+  assert.match(JSON.stringify(b.results), /сделано/);
+  assert.equal(b.images, 1);
+  const seen = await (stub.script({ text: '{"n":1}' }), m.see({ system: 'x', parts: [{ text: 'y' }, { image: Buffer.from('a'), mime: 'image/jpeg' }], schema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] } }));
+  assert.deepEqual(seen.data, { n: 1 });
+  stub.close();
+});

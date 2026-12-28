@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.129",
+    "@ai-sdk/google": "^4.0.149",
     "@ai-sdk/openai": "^4.0.145",
     "@editor/agent": "workspace:*",
     "@editor/ai-store": "workspace:*",

@@ -1,5 +1,5 @@
 /**
- * Вместо поставщиков моделей: отвечает в их форматах, взятых из документации Anthropic Messages и OpenAI Responses (декабрь 2026).
+ * Вместо поставщиков моделей: отвечает в их форматах, взятых из документации Anthropic Messages, OpenAI Responses и Gemini generateContent (декабрь 2026).
  * Настоящий код поставщика (AI SDK) ходит сюда по HTTP, как ходил бы к ним. Это не живая модель: что она ответит, задано заранее.
  *   POST /script {replies: [{text?, calls?: [{name, args}], status?, wait?}]}   очередь ответов
  *   GET  /log                                                                    что пришло
@@ -12,7 +12,7 @@ let n = 0;
 
 /** Что просили и что уже сделано, из любого из двух форматов. */
 function look(vendor, body) {
-  const items = vendor === 'anthropic' ? body.messages : body.input;
+  const items = vendor === 'anthropic' ? body.messages : vendor === 'google' ? body.contents : body.input;
   const texts = [];
   const results = [];
   let images = 0;
@@ -20,6 +20,10 @@ function look(vendor, body) {
     if (Array.isArray(x)) return x.forEach((y) => walk(y, inResult));
     if (!x || typeof x !== 'object') return;
     if (x.type === 'tool_result') { results.push(typeof x.content === 'string' ? x.content : (x.content ?? []).map((c) => c.text ?? '').filter(Boolean).join('\n')); walk(x.content, true); return; }
+    if (x.functionResponse) { const r = x.functionResponse; results.push(typeof r.response?.content === 'string' ? r.response.content : JSON.stringify(r.response)); images += JSON.stringify(r.parts ?? []).split('inlineData').length - 1; return; }
+    if (x.inlineData) images++;
+    if (typeof x.text === 'string' && !x.type) texts.push(x.text);
+    if (x.parts) walk(x.parts, inResult);
     if (x.type === 'function_call_output') { results.push(typeof x.output === 'string' ? x.output : x.output.map((c) => c.text ?? '').filter(Boolean).join('\n')); walk(x.output, true); return; }
     if (['image', 'input_image'].includes(x.type)) images++;
     if (['text', 'input_text'].includes(x.type) && !inResult) texts.push(x.text);
@@ -35,7 +39,7 @@ function brain(vendor, body) {
   const done = results.length;
   const end = (args) => ({ calls: [{ name: 'finish', args }] });
   const last = results.at(-1) ?? '';
-  if (/описываете планы/.test(JSON.stringify(body.system ?? body.input?.[0] ?? body.instructions ?? ''))) {
+  if (/описываете планы/.test(JSON.stringify(body.system ?? body.systemInstruction ?? body.input?.[0] ?? body.instructions ?? ''))) {
     const shots = [...all.matchAll(/План (\d+):/g)].map((m) => ({ shot: Number(m[1]), who: 'цветные полосы', action: 'двигаются по экрану', place: 'заставка', size: 'wide', sign: '' }));
     return { text: JSON.stringify({ shots }) };
   }
@@ -57,12 +61,13 @@ export async function startStub(port = 0) {
     const body = req.method === 'POST' ? JSON.parse((await read(req)) || '{}') : {};
     if (req.url === '/script') { queue.length = 0; queue.push(...body.replies); return send(200, {}); }
     if (req.url === '/log') return send(200, log);
-    const vendor = req.url.includes('/messages') ? 'anthropic' : 'openai';
-    const key = vendor === 'anthropic' ? req.headers['x-api-key'] : req.headers.authorization?.replace('Bearer ', '');
-    log.push({ vendor, model: body.model, at: Date.now(), ...look(vendor, body), tools: (body.tools ?? []).map((t) => t.name), key: !!key, body });
+    const vendor = req.url.includes('/messages') ? 'anthropic' : req.url.includes(':generateContent') ? 'google' : 'openai';
+    const key = vendor === 'anthropic' ? req.headers['x-api-key'] : vendor === 'google' ? req.headers['x-goog-api-key'] : req.headers.authorization?.replace('Bearer ', '');
+    log.push({ vendor, model: body.model ?? /models\/([^:]+)/.exec(req.url)?.[1], at: Date.now(), ...look(vendor, body), tools: (body.tools ?? []).map((t) => t.name), key: !!key, body });
     const r = queue.shift() ?? brain(vendor, body);
     if (r.wait) await new Promise((x) => setTimeout(x, r.wait));
     if (res.destroyed) return;
+    if (r.status && vendor === 'google') return send(r.status, { error: { code: r.status, message: 'Quota exceeded', status: 'RESOURCE_EXHAUSTED' } });
     if (r.status) return send(r.status, vendor === 'anthropic' ? { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } } : { error: { message: 'Server error', type: 'server_error', code: null, param: null } });
     const calls = (r.calls ?? []).map((c) => ({ id: `${++n}`, ...c }));
     const usage = { input: 20_000, cached: 15_000, output: 300 };
@@ -71,6 +76,12 @@ export async function startStub(port = 0) {
         id: `msg_${++n}`, type: 'message', role: 'assistant', model: body.model,
         content: [{ type: 'thinking', thinking: '', signature: `sig-${n}` }, ...(r.text ? [{ type: 'text', text: r.text }] : []), ...calls.map((c) => ({ type: 'tool_use', id: `toolu_${c.id}`, name: c.name, input: c.args }))],
         stop_reason: calls.length ? 'tool_use' : 'end_turn', stop_sequence: null, usage: { input_tokens: usage.input - usage.cached, cache_creation_input_tokens: 0, cache_read_input_tokens: usage.cached, output_tokens: usage.output },
+      });
+    }
+    if (vendor === 'google') {
+      return send(200, {
+        candidates: [{ index: 0, finishReason: 'STOP', content: { role: 'model', parts: [...(r.text ? [{ text: r.text }] : []), ...calls.map((c) => ({ functionCall: { id: `g_${c.id}`, name: c.name, args: c.args }, thoughtSignature: `sig-${c.id}` }))] } }],
+        usageMetadata: { promptTokenCount: usage.input, cachedContentTokenCount: usage.cached, candidatesTokenCount: usage.output, totalTokenCount: usage.input + usage.output },
       });
     }
     send(200, {

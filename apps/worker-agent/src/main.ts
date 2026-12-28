@@ -12,7 +12,7 @@ const db = new Pool({ connectionString: DATABASE_URL, max: 10 });
 db.on('error', (e) => console.error('база:', e.message));
 const models = new Models({ env: process.env, log: console.log });
 const agent = startAgentWorker({ db, storage: new Storage(storageConfigFrom(process.env)), redisUrl: REDIS_URL, models, concurrency: Math.max(1, Number(AGENT_CONCURRENCY) || 50) });
-console.log(models.can().length ? `worker-agent запущен, умеет: ${models.can().join(', ')}` : 'worker-agent запущен без ключей: помощник выключен. Нужен ANTHROPIC_API_KEY или OPENAI_API_KEY');
+console.log(models.can().length ? `worker-agent запущен, умеет: ${models.can().join(', ')}` : 'worker-agent запущен без ключей: помощник выключен. Нужен ANTHROPIC_API_KEY, OPENAI_API_KEY или GEMINI_API_KEY');
 
 let stopping = false;
 for (const s of ['SIGINT', 'SIGTERM'] as const) {

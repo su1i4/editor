@@ -1,11 +1,12 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { Block, Message, ModelReply, ModelRequest, Usage } from '@editor/agent';
 import type { AiRole } from '@editor/schema';
 import { APICallError, generateText, jsonSchema, Output, tool, type AssistantContent, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
 
-export type Vendor = 'anthropic' | 'openai';
-export const VENDOR_NAMES: Record<Vendor, string> = { anthropic: 'Anthropic', openai: 'OpenAI' };
+export type Vendor = 'anthropic' | 'openai' | 'google';
+export const VENDOR_NAMES: Record<Vendor, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
 type Rate = { input: number; cached: number; write: number; output: number };
 /** Доллары за миллион токенов, декабрь 2026. over: длинный запрос дороже целиком. */
 const RATES: Record<string, Rate & { over?: Rate & { from: number } }> = {
@@ -13,6 +14,9 @@ const RATES: Record<string, Rate & { over?: Rate & { from: number } }> = {
   'claude-haiku-5-5': { input: 0.1, cached: 0.01, write: 0.125, output: 0.5, over: { from: 100_000, input: 0.5, cached: 0.05, write: 0.625, output: 2.5 } },
   'gpt-6.2-sol': { input: 2, cached: 0.1, write: 2.5, output: 10, over: { from: 272_000, input: 4, cached: 0.2, write: 5, output: 15 } },
   'gpt-6-luna': { input: 0.1, cached: 0.01, write: 0.125, output: 0.5, over: { from: 272_000, input: 0.2, cached: 0.02, write: 0.25, output: 0.75 } },
+  // Цена 3.8 Flash с 1 января 2027. На бесплатном ключе Google денег не берёт, но в дневной предел расход всё равно идёт по этой цене.
+  'gemini-3.8-flash': { input: 1.5, cached: 0.15, write: 1.5, output: 7.5 },
+  'gemini-3.5-flash-lite': { input: 0.3, cached: 0.03, write: 0.3, output: 2.5 },
 };
 /** Модель без цены в таблице не запускаем: расход тогда не посчитать и дневной предел не удержать. */
 export function priceOf(model: string, u: Usage): number {
@@ -26,9 +30,9 @@ export function priceOf(model: string, u: Usage): number {
 type Choice = { vendor: Vendor; model: string };
 /** Основная и запасная (раздел 36). Меняется настройкой AI_MODEL_SMALL=openai:gpt-6-luna,anthropic:claude-haiku-5-5. */
 const DEFAULTS: Record<AiRole, string> = {
-  main: 'anthropic:claude-sonnet-5-6,openai:gpt-6.2-sol',
-  small: 'openai:gpt-6-luna,anthropic:claude-haiku-5-5',
-  vision: 'anthropic:claude-haiku-5-5,openai:gpt-6-luna',
+  main: 'anthropic:claude-sonnet-5-6,openai:gpt-6.2-sol,google:gemini-3.8-flash,google:gemini-3.5-flash-lite',
+  small: 'openai:gpt-6-luna,anthropic:claude-haiku-5-5,google:gemini-3.5-flash-lite',
+  vision: 'anthropic:claude-haiku-5-5,openai:gpt-6-luna,google:gemini-3.5-flash-lite',
 };
 
 /** Все поставщики не отвечают. off: ключи не подходят, ждать нечего. */
@@ -46,6 +50,7 @@ export class Models {
     const { env } = o;
     if (env.ANTHROPIC_API_KEY) { const p = createAnthropic({ apiKey: env.ANTHROPIC_API_KEY, ...(env.ANTHROPIC_BASE_URL ? { baseURL: env.ANTHROPIC_BASE_URL } : {}) }); this.make.anthropic = (m) => p(m); }
     if (env.OPENAI_API_KEY) { const p = createOpenAI({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseURL: env.OPENAI_BASE_URL } : {}) }); this.make.openai = (m) => p.responses(m); }
+    if (env.GEMINI_API_KEY) { const p = createGoogleGenerativeAI({ apiKey: env.GEMINI_API_KEY, ...(env.GEMINI_BASE_URL ? { baseURL: env.GEMINI_BASE_URL } : {}) }); this.make.google = (m) => p(m); }
     this.choices = Object.fromEntries((Object.keys(DEFAULTS) as AiRole[]).map((role) => [role, (env[`AI_MODEL_${role.toUpperCase()}`] || DEFAULTS[role]).split(',').map((x) => {
       const [vendor, model] = x.trim().split(':') as [Vendor, string];
       if (!VENDOR_NAMES[vendor] || !RATES[model]) throw new Error(`AI_MODEL_${role.toUpperCase()}: не знаю ${x}`);
