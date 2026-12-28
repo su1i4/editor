@@ -1,7 +1,7 @@
 import { appendFile, statfs, writeFile } from 'node:fs/promises';
 import { freemem, loadavg } from 'node:os';
 import path from 'node:path';
-import { EXPORT_FORMATS, frameDuration, ticksToSeconds, type ExportError, type ProjectDoc, type ResolvedExport } from '@editor/schema';
+import { defaultExport, EXPORT_FORMATS, frameDuration, resolveExport, ticksToSeconds, type ExportError, type ProjectDoc, type ResolvedExport } from '@editor/schema';
 import { openBridge } from './bridge.js';
 import { PageError, RenderPage, type BrowserOptions } from './browser.js';
 import type { Chunk } from './contract.js';
@@ -138,6 +138,41 @@ export async function render(o: RenderInput): Promise<string> {
   ], signal);
   await verify(out, total, ticksToSeconds(o.to - o.from), s, signal);
   return out;
+}
+
+export type StillsInput = Pick<RenderInput, 'document' | 'sequenceId' | 'sources' | 'sourceUrl' | 'luts' | 'lut' | 'font' | 'dir' | 'browser' | 'signal'> & { ticks: number[] };
+/** Отдельные кадры секвенции, 360 точек по короткой стороне. Рисует их тот же движок, что и экспорт. */
+export async function renderStills(o: StillsInput): Promise<string[]> {
+  const seq = o.document.sequences[o.sequenceId]!;
+  const k = 360 / Math.min(seq.width, seq.height);
+  const even = (v: number) => Math.max(2, Math.round((v * k) / 2) * 2);
+  const settings = resolveExport(defaultExport({ format: 'h264', width: even(seq.width), height: even(seq.height), sound: false }), seq);
+  const step = frameDuration(settings.fps);
+  const end = Math.max(step, ...Object.values(seq.items).map((i) => i.start + i.duration));
+  const at = o.ticks.map((t) => Math.min(Math.max(0, Math.ceil(end / step) - 1), Math.floor(t / step + 1e-6)));
+  const files = at.map((_, n) => path.join(o.dir, `still-${n}.jpg`));
+  const bridge = await openBridge({
+    task: { document: o.document, sequenceId: o.sequenceId, from: 0, to: end, settings, sources: o.sources, luts: o.luts }, lut: o.lut, font: o.font, sourceUrl: o.sourceUrl,
+    async frame(index, data, format, stride) {
+      const p = start('ffmpeg', ['-hide_banner', '-v', 'error', '-y', '-f', 'rawvideo', '-pixel_format', format, '-video_size', `${stride / 4}x${settings.height}`, '-i', 'pipe:0', '-vf', `crop=${settings.width}:${settings.height}:0:0`, '-frames:v', '1', '-q:v', '4', files[index]!], o.signal);
+      await write(p.stdin, data, p);
+      p.stdin.end();
+      await p.done;
+    },
+    sound: async () => {},
+  });
+  let page: RenderPage | null = null;
+  const abort = () => void page?.close();
+  o.signal.addEventListener('abort', abort);
+  try {
+    page = await RenderPage.open(bridge.url, o.browser);
+    for (const [index, first] of at.entries()) { o.signal.throwIfAborted(); await page.frames({ index, first, count: 1 }); }
+    return files;
+  } finally {
+    o.signal.removeEventListener('abort', abort);
+    await page?.close();
+    bridge.close();
+  }
 }
 
 async function verify(file: string, frames: number, seconds: number, s: ResolvedExport, signal: AbortSignal): Promise<void> {

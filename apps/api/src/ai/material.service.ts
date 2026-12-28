@@ -33,7 +33,7 @@ export class MaterialService implements OnApplicationShutdown {
     ]);
     return {
       available: vision.length > 0, describes: agent.includes('vision'),
-      files: files.map((f) => ({ assetId: f.id, speech: f.speech, shots: f.kind === 'audio' || !!f.steps?.includes('shots'), described: f.kind === 'audio' || !!f.steps?.includes('described'), duration: f.meta?.duration ?? 0 })),
+      files: files.map((f) => ({ assetId: f.id, speech: f.speech, shots: !!f.steps?.includes('shots'), described: f.kind === 'audio' || !!f.steps?.includes('described'), duration: f.meta?.duration ?? 0 })),
       jobs: jobs.filter((j) => j.status !== 'done').map(toJob),
     };
   }
@@ -50,8 +50,8 @@ export class MaterialService implements OnApplicationShutdown {
     const added = await this.db.transaction(async (m) => {
       const q: Query = (sql, params) => m.query(sql, params);
       await q('SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE', [p.workspaceId]);
-      const files = await q<{ id: string; status: string; meta: { duration?: number } | null }>(
-        `SELECT a.id, a.status, a.meta FROM assets a JOIN project_assets p ON p.asset_id = a.id AND p.project_id = $1 WHERE a.id = ANY($2::uuid[]) AND a.workspace_id = $3 AND a.deleted_at IS NULL AND a.kind = 'video'`, [p.id, ids, p.workspaceId]);
+      const files = await q<{ id: string; status: string; kind: string; meta: { duration?: number } | null }>(
+        `SELECT a.id, a.status, a.kind, a.meta FROM assets a JOIN project_assets p ON p.asset_id = a.id AND p.project_id = $1 WHERE a.id = ANY($2::uuid[]) AND a.workspace_id = $3 AND a.deleted_at IS NULL AND a.kind IN ('video', 'audio')`, [p.id, ids, p.workspaceId]);
       if (files.length !== ids.length) throw notFound();
       if (files.some((f) => f.status !== 'ready')) throw conflict('ASSET_NOT_READY');
       const [open] = await q<{ n: number }>(`SELECT count(*)::int AS n FROM jobs WHERE workspace_id = $1 AND type IN ('shots', 'describe') AND status IN ('queued', 'running')`, [p.workspaceId]);
@@ -62,10 +62,10 @@ export class MaterialService implements OnApplicationShutdown {
         const rows = await q<{ id: string }>(
           `INSERT INTO jobs (id, type, workspace_id, ref_id, status, project_id, created_by, input)
            SELECT $1, 'shots', $2, $3, 'queued', $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE ref_id = $3 AND type IN ('shots', 'describe') AND status IN ('queued', 'running'))
-           ON CONFLICT DO NOTHING RETURNING id`, [uuid(), p.workspaceId, f.id, p.id, userId, JSON.stringify({ describe: body.describe })]);
+           ON CONFLICT DO NOTHING RETURNING id`, [uuid(), p.workspaceId, f.id, p.id, userId, JSON.stringify({ describe: body.describe && f.kind === 'video' })]);
         if (!rows[0]) continue;
         // Склейки и лица считает наш сервер, это бесплатно. Платят за описания.
-        if (body.describe) {
+        if (body.describe && f.kind === 'video') {
           const credits = preparePrice(f.meta?.duration ?? 0);
           const r = await reserve(q, { workspaceId: p.workspaceId, userId, ref: rows[0].id, credits, cap: space.monthlyCap });
           if (r !== 'ok') { const { left, month } = await creditsOf(q, p.workspaceId); throw new AppError(402, 'CREDITS_EXHAUSTED', { need: credits, left, month, cap: r === 'cap' ? space.monthlyCap : null }); }
@@ -111,7 +111,7 @@ export class MaterialService implements OnApplicationShutdown {
     const files = await this.q<{ asset_id: string }>(`SELECT DISTINCT asset_id FROM media_analysis WHERE step = 'shots' AND ${mine}`, [workspaceId]);
     await this.q(`DELETE FROM media_segments WHERE kind IN ('shot', 'sound') AND ${mine}`, [workspaceId]);
     await this.q(`DELETE FROM media_analysis WHERE step IN ('shots', 'described') AND ${mine}`, [workspaceId]);
-    for (const f of files) await this.storage.deletePrefix(`${assetPrefix(workspaceId, f.asset_id)}frames/`).catch(() => {});
+    for (const f of files) await this.storage.deletePrefix(`${assetPrefix(workspaceId, f.asset_id)}frames/`);
   }
 }
 const toJob = (r: JobRow): PrepareJob => ({ id: r.id, type: r.type, assetId: r.ref_id, status: r.status, progress: r.progress, error: r.status === 'failed' ? (r.error_code ?? 'SHOTS_FAILED') : null, createdAt: r.created_at.toISOString() });

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { createProjectDoc, defaultGraphic, defaultShape, defaultStyle, defaultText, presetAnim, solid, defaultExport, RENDER_QUEUE, type ExportSettings, type ProjectDoc } from '@editor/schema';
+import { createProjectDoc, defaultGraphic, defaultShape, defaultStyle, defaultText, presetAnim, solid, defaultExport, FRAMES_QUEUE, RENDER_QUEUE, type ExportSettings, type ProjectDoc } from '@editor/schema';
 import { fontPrefix, Storage } from '@editor/storage';
 import { addCaptionTrack, addEffect, addGraphic, addMedia, addTransition, execute, freezeFrame, placeClips, setKeys, setLayout, setStrip, setFade, setProperty, setSound, setSpeedCurve, setTime, sourceAt } from '@editor/timeline';
 import { Queue } from 'bullmq';
@@ -335,4 +335,34 @@ test('титр, фигура, свой шрифт и субтитры на се�
   const clean = await shots({ captions: false });
   assert.equal(clean(12, white, Math.round(H * 0.8)), 0);
   assert.ok(Math.abs(clean(35, isRed) - ink[3]!) < ink[3]! * 0.05);
+});
+
+test('кадры для помощника: свои моменты, прокси вместо оригинала, чужая просьба не мешает', async () => {
+  const frames = new Queue(FRAMES_QUEUE, { connection: { url: REDIS_URL } });
+  await frames.obliterate({ force: true });
+  const [thread, run, task] = [uuid(), uuid(), uuid()];
+  await db.query(`INSERT INTO ai_threads (id, project_id, created_by, title) VALUES ($1, $2, $3, 'x')`, [thread, project, user]);
+  await db.query(`INSERT INTO ai_runs (id, thread_id, project_id, workspace_id, created_by, mode, quality, recipe, brief, status, base_version, credits_price) VALUES ($1, $2, $3, $4, $5, 'assist', 'fast', 'RC-00', '{}', 'waiting', 1, 3)`, [run, thread, project, workspace, user]);
+  const base = createProjectDoc({ sequenceName: 's', preset: 'youtube1080', frameRate: '30' });
+  const [sequenceId] = base.sequenceOrder;
+  const track = Object.values(base.sequences[sequenceId!]!.tracks).find((t) => t.name === 'V1')!.id;
+  let d = execute(base, addMedia, { ...doc.mediaRefs.a!, id: 'a' }, 'a');
+  d = execute(d, placeClips, { sequenceId: sequenceId!, at: 0, mode: 'overwrite', clips: [{ trackId: track, mediaRefId: 'a', sourceIn: 0, duration: 60 * F, audio: false }] }, 'b');
+  // Последний момент за концом ролика: берём последний кадр.
+  await db.query('INSERT INTO ai_frames (id, run_id, sequence_id, document, ticks) VALUES ($1, $2, $3, $4, $5)', [task, run, sequenceId, JSON.stringify(d), JSON.stringify([3 * F, 11 * F, 900 * F])]);
+  if (worker.worker.closing) boot();
+  await frames.add('x', { taskId: task });
+  let row: { status: string; keys: string[]; document: unknown } | undefined;
+  for (let n = 0; n < 600 && row?.status !== 'done'; n++) { await new Promise((r) => setTimeout(r, 100)); row = (await db.query('SELECT status, keys, document FROM ai_frames WHERE id = $1', [task])).rows[0]; assert.notEqual(row?.status, 'failed', lines.join('\n')); }
+  await frames.close();
+  assert.equal(row!.document, null);
+  for (const [n, frame] of [3, 11, 59].entries()) {
+    const file = path.join(dir, `still-${n}.jpg`);
+    writeFileSync(file, (await storage.bytes(row!.keys[n]!))!);
+    const raw = ff('-i', file, '-f', 'rawvideo', '-pix_fmt', 'gray', '-');
+    assert.equal(raw.length, 640 * 360);
+    const mean = raw.reduce((a, b) => a + b, 0) / raw.length;
+    const want = ((luma(frame) - 16) * 255) / 219;
+    assert.ok(Math.abs(mean - want) < 5, `кадр ${frame}: ${mean} вместо ${want}`);
+  }
 });

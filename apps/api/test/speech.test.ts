@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { readTranscript, SPEECH_QUEUE, type AiJob, type ServerEvent } from '@editor/schema';
+import { CONSENT_VERSION, readTranscript, SPEECH_QUEUE, type AiJob, type ServerEvent } from '@editor/schema';
 import { assetPrefix } from '@editor/storage';
 import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
@@ -49,7 +49,7 @@ async function until<T>(what: string, f: () => Promise<T | undefined | false> | 
   throw new Error(`не дождались: ${what}\n${log.join('')}`);
 }
 async function startWorker() {
-  worker = spawn(python, ['tests/fake_worker.py'], { cwd: home, env: { ...process.env, PYTHONPATH: home }, stdio: ['ignore', 'pipe', 'pipe'] });
+  worker = spawn(python, ['tests/fake_worker.py'], { cwd: home, env: { ...process.env, PYTHONPATH: home, AI_SEARCH: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
   worker.stdout!.on('data', (b) => log.push(String(b)));
   worker.stderr!.on('data', (b) => log.push(String(b)));
   await until('воркер', async () => (await sql(`SELECT 1 FROM ai_services WHERE seen_at > now() - interval '1 minute'`)).length > 0);
@@ -168,4 +168,32 @@ test('расшифровка: очередь, ход по SSE, файл слов
   assert.equal((await sql('SELECT count(*)::int n FROM transcripts WHERE asset_id = $1', [a]))[0].n, 0);
   mine.close();
   foreign.close();
+});
+
+test('разбор для помощника: склейки, оценка, кадры и звук через настоящую очередь', async () => {
+  const [c, other] = [await signUp(), await signUp()];
+  const p = await project(c);
+  const dir = mkdtempSync(path.join(tmpdir(), 'shots-'));
+  const film = path.join(dir, 'a.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=2', '-f', 'lavfi', '-i', 'smptehdbars=s=320x180:r=25:d=3', '-f', 'lavfi', '-i', 'sine=f=300:d=5', '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-shortest', film]);
+  const id = await file(c, p, 'a.mp4', readFileSync(film));
+  await sql(`UPDATE assets SET kind = 'video' WHERE id = $1`, [id]);
+  const url = `/projects/${p}/ai/material`;
+  assert.equal((await c.post(url, { assetIds: [id], describe: false })).body.code, 'CONSENT_REQUIRED');
+  await c.post(`/workspaces/${c.workspaceId}/ai/consents`, { scope: 'analysis', version: CONSENT_VERSION });
+  if (!worker) await startWorker();
+  await until('сервис разбора', async () => (await c.get(url)).body.available);
+  assert.equal((await other.post(url, { assetIds: [id], describe: false })).status, 404);
+  assert.equal((await c.post(url, { assetIds: [id], describe: false })).status, 200);
+  await until('разбор', async () => (await c.get(url)).body.files[0].shots);
+  const shots = (await c.get(`/projects/${p}/ai/shots`)).body;
+  assert.deepEqual(shots.map((s: { from: number; to: number; cut: boolean }) => [Math.round(s.from / 9600), Math.round(s.to / 9600), s.cut]), [[0, 50, true], [50, 125, true]]);
+  const [{ meta }] = await sql(`SELECT meta FROM media_segments WHERE asset_id = $1 AND kind = 'shot' ORDER BY number LIMIT 1`, [id]);
+  assert.ok((await storage.bytes(`${assetPrefix(c.workspaceId, id)}${meta.frames[0]}`))!.length > 500);
+  assert.ok((await sql(`SELECT 1 FROM media_segments WHERE asset_id = $1 AND kind = 'sound'`, [id])).length > 0);
+  // Отзыв согласия удаляет собранное вместе с кадрами.
+  const [consent] = (await c.get(`/workspaces/${c.workspaceId}/ai/consents`)).body;
+  await c.del(`/workspaces/${c.workspaceId}/ai/consents/${consent.id}`);
+  assert.deepEqual((await c.get(`/projects/${p}/ai/shots`)).body, []);
+  assert.equal(await storage.bytes(`${assetPrefix(c.workspaceId, id)}${meta.frames[0]}`), null);
 });

@@ -206,7 +206,7 @@ export class Storage {
   }
 
   async deletePrefix(prefix: string): Promise<void> {
-    if (!/^(assets|exports)\/[^/]+\/[^/]+\/$/.test(prefix)) throw new Error(`Опасный префикс: ${prefix}`);
+    if (!/^((assets|exports|runs)\/[^/]+\/[^/]+\/|assets\/[^/]+\/[^/]+\/frames\/)$/.test(prefix)) throw new Error(`Опасный префикс: ${prefix}`);
     for (;;) {
       const r = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix }));
       const keys = (r.Contents ?? []).map((o) => ({ Key: o.Key! }));

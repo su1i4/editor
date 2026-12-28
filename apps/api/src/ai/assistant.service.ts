@@ -11,7 +11,7 @@ import { AppError, conflict, forbidden, notFound } from '../common/errors.js';
 import { config } from '../config.js';
 import type { ProjectEntity } from '../db/entities.js';
 import { MailService } from '../mail/mail.service.js';
-import { AgentQueue } from '../media/infra.js';
+import { AgentQueue, StorageService } from '../media/infra.js';
 
 type RunRow = {
   id: string; thread_id: string; status: Run['status']; wait_reason: Run['wait']; brief: { text: string }; doing: string | null; steps: number;
@@ -28,7 +28,7 @@ export class AssistantService implements OnApplicationShutdown {
   private readonly log = new Logger('Assistant');
   private told = '';
   private closing = false;
-  constructor(private readonly db: DataSource, private readonly queue: AgentQueue, private readonly mail: MailService) {}
+  constructor(private readonly db: DataSource, private readonly queue: AgentQueue, private readonly mail: MailService, private readonly storage: StorageService) {}
   onApplicationShutdown() { this.closing = true; }
 
   private readonly q: Query = (sql, params) => this.db.query(sql, params);
@@ -256,6 +256,11 @@ export class AssistantService implements OnApplicationShutdown {
     if (this.closing) return;
     await this.q(`UPDATE ai_steps SET input = NULL, output = NULL WHERE finished_at < now() - interval '30 days' AND (input IS NOT NULL OR output IS NOT NULL)`);
     await this.q(`UPDATE ai_runs SET state = NULL, document = NULL WHERE created_at < now() - interval '30 days' AND state IS NOT NULL AND status NOT IN ('queued', 'running', 'waiting')`);
+    // Кадры таймлайна нужны помощнику минуты.
+    for (const r of await this.q<{ run_id: string; workspace_id: string }>(`SELECT DISTINCT f.run_id, r.workspace_id FROM ai_frames f JOIN ai_runs r ON r.id = f.run_id WHERE f.created_at < now() - interval '1 day'`)) {
+      await this.storage.deletePrefix(`runs/${r.workspace_id}/${r.run_id}/`);
+      await this.q('DELETE FROM ai_frames WHERE run_id = $1', [r.run_id]);
+    }
   }
 }
 
