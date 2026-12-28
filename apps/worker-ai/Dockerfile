@@ -7,7 +7,8 @@ COPY apps/worker-ai/requirements.txt apps/worker-ai/requirements-model.txt ./
 RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt "torch==2.16.0+cpu" -r requirements-model.txt \
  && pip install --no-cache-dir --no-deps https://github.com/salute-developers/GigaAM/archive/323ca6982c2238f9a7dd728e769dce09e1bcb908.tar.gz
 COPY apps/worker-ai/worker_ai ./worker_ai
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 AI_MODELS=/models
+COPY apps/web/models/faces.onnx ./faces.onnx
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 AI_MODELS=/models AI_FACES=/app/faces.onnx
 USER worker
 # Веса, 1.6 ГБ, скачиваются при первом запуске и остаются в томе.
 VOLUME /models

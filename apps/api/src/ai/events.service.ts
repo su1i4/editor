@@ -67,8 +67,9 @@ export class EventsService implements OnApplicationBootstrap, OnApplicationShutd
   }
 
   private tell(payload: string): void {
-    const { workspaceId } = JSON.parse(payload) as ServerEvent;
-    for (const l of this.listeners) if (l.workspaces.has(workspaceId)) l.res.write(`data: ${payload}\n\n`);
+    const e = JSON.parse(payload) as ServerEvent;
+    // Просьбы к помощнику видит только тот, кто их задал.
+    for (const l of this.listeners) if (l.workspaces.has(e.workspaceId) && (e.type === 'job.progress' || e.userId === l.userId)) l.res.write(`data: ${payload}\n\n`);
   }
 
   async open(userId: string, res: Response): Promise<void> {

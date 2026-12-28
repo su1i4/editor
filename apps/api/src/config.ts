@@ -10,6 +10,12 @@ const schema = z.object({
   SMTP_URL: z.string().optional().transform((v) => v || undefined),
   MAIL_FROM: z.string().default('Editor <no-reply@localhost>'),
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  /** Сколько весь сервис может потратить на модели за день, доллары. Дальше новые просьбы ждут завтра. */
+  AI_DAILY_STOP_USD: z.coerce.number().min(0).default(10),
+  /** Кому сообщить, когда потрачено 80%. */
+  AI_ALERT_EMAIL: z.string().optional().transform((v) => v || undefined),
+  TELEGRAM_BOT_TOKEN: z.string().optional().transform((v) => v || undefined),
+  TELEGRAM_CHAT_ID: z.string().optional().transform((v) => v || undefined),
   AUTH_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(10),
 });
 

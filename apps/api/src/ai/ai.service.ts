@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { consentFor, CONSENT_VERSION, type AiJob, type Consent, type ConsentScope, type createAiJobSchema, type SpeechError, type SpeechLanguage, type SpeechProvider, type SpeechState } from '@editor/schema';
+import { spaceSettings } from '@editor/ai-store';
 import { DataSource } from 'typeorm';
 import { v7 as uuid } from 'uuid';
 import type { z } from 'zod';
@@ -40,6 +41,7 @@ export class AiService {
 
   async create(project: ProjectEntity, userId: string, body: z.output<typeof createAiJobSchema>): Promise<AiJob[]> {
     if (project.deletedAt) throw conflict('PROJECT_IN_TRASH');
+    if ((await spaceSettings((sql, params) => this.db.query(sql, params), project.workspaceId)).hidden) throw conflict('AI_OFF');
     const scope = consentFor(body.provider);
     if (!(await this.consents(project.workspaceId, userId)).some((c) => c.scope === scope)) throw new AppError(403, 'CONSENT_REQUIRED', { scope });
     if (!(await this.available()).includes(body.provider)) throw conflict('AI_DISABLED');
@@ -108,9 +110,11 @@ export class AiService {
     return this.consents(workspaceId, userId);
   }
 
-  async revoke(workspaceId: string, userId: string, id: string): Promise<void> {
-    const [rows] = await this.db.query('UPDATE ai_consents SET revoked_at = now() WHERE id = $1 AND workspace_id = $2 AND user_id = $3 AND revoked_at IS NULL RETURNING id', [id, workspaceId, userId]);
+  /** Возвращает, что именно запретили: по этому решаем, что остановить и удалить. */
+  async revoke(workspaceId: string, userId: string, id: string): Promise<ConsentScope> {
+    const [rows] = await this.db.query('UPDATE ai_consents SET revoked_at = now() WHERE id = $1 AND workspace_id = $2 AND user_id = $3 AND revoked_at IS NULL RETURNING scope', [id, workspaceId, userId]);
     if (!rows.length) throw notFound();
+    return rows[0].scope;
   }
 }
 

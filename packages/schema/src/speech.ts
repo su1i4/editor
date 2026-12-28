@@ -80,8 +80,12 @@ export function readTranscript(json: unknown): Transcript {
 
 // ---------- разрешения (AS-02, AS-05) ----------
 
-/** speech: расшифровка на нашем сервере. speech_external: звук уходит в ElevenLabs. Остальные появятся на этапе 7А. */
-export const CONSENT_SCOPES = ['speech', 'speech_external'] as const;
+/**
+ * speech: расшифровка на нашем сервере. speech_external: звук уходит в ElevenLabs.
+ * analysis: планы, лица и звук файла считает наш сервер, наружу ничего не уходит.
+ * material: расшифровка, описания и отобранные кадры уходят поставщикам моделей. Видео целиком сюда не входит, оно появится на этапе 7Б.
+ */
+export const CONSENT_SCOPES = ['speech', 'speech_external', 'analysis', 'material'] as const;
 export type ConsentScope = (typeof CONSENT_SCOPES)[number];
 /** Поменялся текст разрешения по смыслу: поднимите число, и сайт спросит заново. */
 export const CONSENT_VERSION = 1;
@@ -94,10 +98,10 @@ export const consentFor = (p: SpeechProvider): ConsentScope => (p === 'own' ? 's
 
 /** GET /events, поток SSE. Событие говорит, что изменилось, а сами данные сайт берёт обычным запросом. */
 export const EVENTS_CHANNEL = 'editor_events';
-export const serverEventSchema = z.object({
+export const jobEventSchema = z.object({
   type: z.literal('job.progress'),
-  /** media и speech лежат в jobs, export в exports. */
-  job: z.enum(['media', 'speech', 'export']),
+  /** Всё, кроме export, лежит в jobs. shots и describe: разбор для помощника. */
+  job: z.enum(['media', 'speech', 'export', 'shots', 'describe']),
   id: z.string(),
   workspaceId: z.string(),
   projectId: z.string().nullable(),
@@ -106,4 +110,10 @@ export const serverEventSchema = z.object({
   status: z.string(),
   progress: z.number(),
 });
+/** Ход просьбы помощнику. Видит только тот, кто её задал. */
+export const runEventSchema = z.object({
+  type: z.enum(['run.step', 'run.question', 'run.ready', 'run.failed']), id: z.string(), workspaceId: z.string(), projectId: z.string(), threadId: z.string(), userId: z.string(),
+  status: z.string(), doing: z.string().nullable(), steps: z.number(),
+});
+export const serverEventSchema = z.discriminatedUnion('type', [jobEventSchema, runEventSchema]);
 export type ServerEvent = z.infer<typeof serverEventSchema>;

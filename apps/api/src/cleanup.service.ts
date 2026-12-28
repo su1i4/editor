@@ -1,5 +1,6 @@
 import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { AssistantService } from './ai/assistant.service.js';
 import { ExportsService } from './exports/exports.service.js';
 import { StorageService } from './media/infra.js';
 import { ProjectsService } from './projects/projects.service.js';
@@ -17,6 +18,7 @@ export class CleanupService implements OnApplicationBootstrap, OnApplicationShut
     private readonly projects: ProjectsService,
     private readonly storage: StorageService,
     private readonly exports: ExportsService,
+    private readonly assistant: AssistantService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -38,6 +40,7 @@ export class CleanupService implements OnApplicationBootstrap, OnApplicationShut
     await this.db.query(`DELETE FROM invitations WHERE expires_at < now()`);
     await this.assets();
     await this.exports.cleanup();
+    await this.assistant.cleanup();
     await this.garbage();
     if (projects) this.log.log(`Удалено проектов из корзины: ${projects}`);
   }

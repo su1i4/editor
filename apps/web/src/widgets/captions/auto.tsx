@@ -1,12 +1,11 @@
 'use client';
 
-import { captionRules, safeZone, type CaptionRules } from '@editor/checks';
-import { defaultCaptionStyle, type Project, type SpeechLanguage } from '@editor/schema';
-import { captionsFrom, keywordsOf, saidOn } from '@editor/speech';
-import { addCaptionTrack, removeItems, removeTrack } from '@editor/timeline';
+import { captionRules, type CaptionRules } from '@editor/checks';
+import type { Project, SpeechLanguage } from '@editor/schema';
+import { captionsFrom, captionSteps, saidOn } from '@editor/speech';
 import { useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
-import { op, type BatchOp } from '@/entities/document';
+import type { BatchOp } from '@/entities/document';
 import { useSpeech, useTranscripts } from '@/entities/speech';
 import { useEditor, useSequence } from '@/features/editor';
 import { SpeechJobs, TranscribeDialog, useSpeakable } from '@/features/speech';
@@ -49,24 +48,10 @@ function Form({ project, onClose, onMade }: Omit<Props, 'open'>) {
   const [replace, setReplace] = useState(true);
   const cues = useMemo(() => (words.length ? captionsFrom(words, { rules, step: s.step, maxWords: size }) : []), [words, rules, s, size]);
   const make = () => {
-    const ops: BatchOp[] = [];
-    if (same && replace) {
-      if (same.locked) return s.inform('reason.LOCKED');
-      const own = Object.values(sequence.items).filter((i) => i.trackId === same.id).map((i) => i.id);
-      if (own.length) ops.push(op(removeItems, { sequenceId: sequence.id, ids: own, ripple: false }));
-      ops.push(op(removeTrack, { sequenceId: sequence.id, trackId: same.id }));
-    }
-    const look = old[0]?.captions ?? defaultCaptionStyle();
-    const zone = safeZone(sequence);
     const nameOf = (w: (typeof cues)[number]) => { const first = words.find((x) => x.from >= w.start + w.words[0]![0] - 1); return first ? (doc.mediaRefs[first.mediaRefId]?.voices?.[w.speaker] || text('voice', { n: w.speaker + 1 })) : undefined; };
-    ops.push(op(addCaptionTrack, {
-      sequenceId: sequence.id, language, name: language.toUpperCase(),
-      style: {
-        rules, ...(old.length ? {} : { margin: Math.max(look.margin, look.dock === 'top' ? zone.top : zone.bottom), style: { ...look.style, size: tall ? 4 : look.style.size } }),
-        ...(active && !look.active ? { active: { color: '#ffd54a', box: null, scale: tall ? 1.1 : 1 } } : {}), ...(keys && !look.keywords ? { keywords: { color: '#7ee081', weight: 900 } } : {}),
-      },
-      cues: cues.map((c) => ({ start: c.start, end: c.end, text: c.text, words: c.words, ...(voices ? { speaker: nameOf(c) } : {}), ...(keys ? { keys: keywordsOf(c.text) } : {}) })),
-    }));
+    const steps = captionSteps(sequence, cues, { language, rules, replace, active, keywords: keys, speaker: voices ? nameOf : undefined });
+    if ('locked' in steps) return s.inform('reason.LOCKED');
+    const ops: BatchOp[] = steps;
     const before = new Set(Object.keys(sequence.tracks));
     if (!s.batch(ops, t('autoDone', { count: cues.length }))) return;
     onMade(Object.keys(s.sequence.tracks).find((x) => !before.has(x)) ?? '');

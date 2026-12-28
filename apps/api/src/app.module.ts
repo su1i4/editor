@@ -5,6 +5,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AccessGuard } from './access/access.guard.js';
 import { AiController } from './ai/ai.controller.js';
 import { AiService } from './ai/ai.service.js';
+import { AssistantService } from './ai/assistant.service.js';
+import { MaterialService } from './ai/material.service.js';
 import { EventsController } from './ai/events.controller.js';
 import { EventsService } from './ai/events.service.js';
 import { AuthController, MeController } from './auth/auth.controller.js';
@@ -21,7 +23,7 @@ import { LooksController } from './looks/looks.controller.js';
 import { LooksService } from './looks/looks.service.js';
 import { MailService } from './mail/mail.service.js';
 import { AssetsService } from './media/assets.service.js';
-import { MediaQueue, RenderQueue, SpeechQueue, StorageService } from './media/infra.js';
+import { AgentQueue, DescribeQueue, MediaQueue, RenderQueue, ShotsQueue, SpeechQueue, StorageService } from './media/infra.js';
 import { MediaController } from './media/media.controller.js';
 import { UploadsService } from './media/uploads.service.js';
 import { ProjectsController } from './projects/projects.controller.js';
@@ -37,7 +39,7 @@ import { WorkspacesService } from './workspaces/workspaces.service.js';
   controllers: [AuthController, MeController, WorkspacesController, ProjectsController, MediaController, ExportsController, LooksController, FontsController, AiController, EventsController, HealthController],
   providers: [
     AuthService, MailService, WorkspacesService, ProjectsService, CleanupService,
-    StorageService, MediaQueue, AssetsService, UploadsService, RenderQueue, ExportsService, LooksService, FontsService, SpeechQueue, AiService, EventsService,
+    StorageService, MediaQueue, AssetsService, UploadsService, RenderQueue, ExportsService, LooksService, FontsService, SpeechQueue, AiService, ShotsQueue, DescribeQueue, AgentQueue, AssistantService, MaterialService, EventsService,
     { provide: APP_FILTER, useClass: ErrorFilter },
     // Порядок важен: сначала лимит запросов, потом доступ.
     { provide: APP_GUARD, useClass: ThrottlerGuard },

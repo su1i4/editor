@@ -137,7 +137,7 @@ test('расшифровка: очередь, ход по SSE, файл слов
   const words = readTranscript(await (await fetch(transcripts[0].url)).json());
   assert.deepEqual(words.words.map((w) => [w.text, w.from, w.speaker]), [['Привет,', 24_000, 0], ['мир', 144_000, 1]]);
   await until('события', () => mine.got.some((e) => e.id === first!.id && e.status === 'done'));
-  assert.ok(mine.got.every((e) => e.workspaceId === c.workspaceId && e.job === 'speech' && e.assetId === a));
+  assert.ok(mine.got.every((e) => e.workspaceId === c.workspaceId && e.type === "job.progress" && e.job === 'speech' && e.assetId === a));
   assert.equal(foreign.got.length, 0, 'чужие задачи не видны');
 
   // Повтор кладёт новый файл и убирает старый.

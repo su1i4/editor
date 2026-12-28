@@ -1,5 +1,5 @@
 import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
-import { MEDIA_QUEUE, RENDER_QUEUE, SPEECH_QUEUE, type MediaJob, type RenderJob, type SpeechJob } from '@editor/schema';
+import { AGENT_QUEUE, DESCRIBE_QUEUE, MEDIA_QUEUE, RENDER_QUEUE, SHOTS_QUEUE, SPEECH_QUEUE, type MediaJob, type RenderJob, type RunJob, type SpeechJob } from '@editor/schema';
 import { assetPrefix, Storage, storageConfigFrom } from '@editor/storage';
 import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
@@ -51,10 +51,12 @@ abstract class JobQueue<T extends object> implements OnApplicationBootstrap, OnA
     await this.queue.close().catch(() => {});
   }
 
+  protected jobId(id: string): string { return id; }
+
   /** Сбой Redis не ошибка для пользователя: задачу подберёт сверка. */
   async add(id: string): Promise<void> {
     try {
-      await this.queue.add(this.name, this.payload(id), { jobId: id });
+      await this.queue.add(this.name, this.payload(id), { jobId: this.jobId(id) });
     } catch (e) {
       this.log.warn(`Задача ${id} ждёт сверки: ${String(e)}`);
     }
@@ -89,4 +91,27 @@ export class SpeechQueue extends JobQueue<SpeechJob> {
   constructor(db: DataSource) { super(db, SPEECH_QUEUE, 2); }
   protected payload(jobId: string) { return { jobId }; }
   protected stuck() { return this.db.query(`SELECT id FROM jobs WHERE type = 'speech' AND (${STUCK}) ORDER BY created_at LIMIT 500`); }
+}
+
+@Injectable()
+export class ShotsQueue extends JobQueue<SpeechJob> {
+  constructor(db: DataSource) { super(db, SHOTS_QUEUE, 2); }
+  protected payload(jobId: string) { return { jobId }; }
+  protected stuck() { return this.db.query(`SELECT id FROM jobs WHERE type = 'shots' AND (${STUCK}) ORDER BY created_at LIMIT 500`); }
+}
+
+@Injectable()
+export class DescribeQueue extends JobQueue<SpeechJob> {
+  constructor(db: DataSource) { super(db, DESCRIBE_QUEUE, 3); }
+  protected payload(jobId: string) { return { jobId }; }
+  protected stuck() { return this.db.query(`SELECT id FROM jobs WHERE type = 'describe' AND (${STUCK}) ORDER BY created_at LIMIT 500`); }
+}
+
+@Injectable()
+export class AgentQueue extends JobQueue<RunJob> {
+  constructor(db: DataSource) { super(db, AGENT_QUEUE, 3); }
+  protected payload(runId: string) { return { runId }; }
+  /** Просьба встаёт в очередь много раз: после вопроса, после расшифровки. Двойную доставку отсекает база. */
+  protected override jobId(id: string) { return `${id}-${Date.now()}`; }
+  protected stuck() { return this.db.query(`SELECT id FROM ai_runs WHERE (status = 'queued' AND updated_at < now() - interval '20 seconds') OR (status = 'running' AND updated_at < now() - interval '1 minute') ORDER BY created_at LIMIT 500`); }
 }

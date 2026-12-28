@@ -5,6 +5,7 @@ export * from './migrate.js';
 export * from './contracts.js';
 export * from './media.js';
 export * from './speech.js';
+export * from './ai.js';
 export * from './export.js';
 export * from './color.js';
 export * from './animate.js';

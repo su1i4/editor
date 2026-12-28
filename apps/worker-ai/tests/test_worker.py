@@ -7,8 +7,9 @@ class Db:
     def __init__(self):
         self.seen = []
 
-    def alive(self, can):
-        self.seen.append(can)
+    def alive(self, can, name="speech"):
+        if name == "speech":
+            self.seen.append(can)
 
 
 def test_not_offered_until_ready(monkeypatch):
