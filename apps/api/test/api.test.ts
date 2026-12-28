@@ -235,10 +235,14 @@ test('каждый маршрут закрыт для чужих и без вх�
   const consentId = (await owner.post(`/workspaces/${team}/ai/consents`, { scope: 'speech', version: CONSENT_VERSION })).body[0].id;
   const jobId = randomUUID();
   await sql(`INSERT INTO jobs (id, type, workspace_id, ref_id, status, project_id, created_by, input) VALUES ($1, 'speech', $2, $3, 'queued', $4, $5, '{}')`, [jobId, team, asset, p.id, owner.me.id]);
+  const memoryId = (await owner.post(`/workspaces/${team}/ai/memory`, { scope: 'workspace', text: 'x' })).body[0].id;
+  const [threadId, runId] = [randomUUID(), randomUUID()];
+  await sql(`INSERT INTO ai_threads (id, project_id, created_by, title) VALUES ($1, $2, $3, 'x')`, [threadId, p.id, owner.me.id]);
+  await sql(`INSERT INTO ai_runs (id, thread_id, project_id, workspace_id, created_by, mode, quality, recipe, brief, status, base_version, credits_price) VALUES ($1, $2, $3, $4, $5, 'assist', 'fast', 'free', '{"text":"x"}', 'canceled', 1, 3)`, [runId, threadId, p.id, team, owner.me.id]);
   const stranger = await signUp();
 
   const ids: Record<string, string> = {
-    workspaceId: team, projectId: p.id, userId: owner.me.id, invitationId: invitation, sessionId: session, assetId: asset, exportId, presetId, lutId, effectPresetId, fontId, consentId, jobId, family: 'golostext', file: '0',
+    workspaceId: team, projectId: p.id, userId: owner.me.id, invitationId: invitation, sessionId: session, assetId: asset, exportId, presetId, lutId, effectPresetId, fontId, consentId, jobId, memoryId, threadId, runId, family: 'golostext', file: '0',
   };
   /** Маршруты без входа. Новый публичный маршрут надо осознанно дописать сюда. */
   const open = new Set([

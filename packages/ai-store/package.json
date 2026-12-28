@@ -11,6 +11,6 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.mjs"
   },
-  "dependencies": { "@editor/schema": "workspace:*", "bullmq": "^6.9.2" },
+  "dependencies": { "@editor/schema": "workspace:*", "bullmq": "^6.9.2", "ioredis": "^6.2.0" },
   "devDependencies": { "@types/node": "^26.6.12" }
 }

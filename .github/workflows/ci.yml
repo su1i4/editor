@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 25
     services:
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env: { POSTGRES_USER: editor, POSTGRES_PASSWORD: editor, POSTGRES_DB: editor_test }
         ports: ["5433:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
@@ -41,6 +41,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
       - run: docker build -f apps/worker-ai/Dockerfile -t ai . && docker images ai
+      - name: Помощник в образе запускается без ключей и сам останавливается
+        run: |
+          docker build -f apps/worker-agent/Dockerfile -t agent .
+          docker run -d --name agent --read-only --cap-drop ALL -e DATABASE_URL=postgres://x:x@127.0.0.1:1/x -e S3_ENDPOINT=http://127.0.0.1:1 -e S3_BUCKET=x -e S3_ACCESS_KEY_ID=x -e S3_SECRET_ACCESS_KEY=x agent
+          sleep 5; docker logs agent; docker logs agent 2>&1 | grep -q 'без ключей'; docker stop -t 25 agent; docker images agent
       - run: |
           docker volume create models
           docker run --rm -v models:/models ai python -c "from pathlib import Path; from worker_ai import models; models.fetch(Path('/models'))"

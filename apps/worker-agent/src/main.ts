@@ -19,6 +19,8 @@ for (const s of ['SIGINT', 'SIGTERM'] as const) {
   process.on(s, () => {
     if (stopping) return;
     stopping = true;
+    // Redis или поставщик могут молчать: просьбы записаны по шагам, ждать дольше нечего.
+    setTimeout(() => process.exit(1), 20_000).unref();
     agent.stop().then(() => db.end()).then(() => process.exit(0), (e: unknown) => { console.error(e); process.exit(1); });
   });
 }

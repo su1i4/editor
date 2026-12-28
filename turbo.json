@@ -61,6 +61,36 @@
         "CHROME_PATH"
       ],
       "cache": false
+    },
+    "@editor/api#test": {
+      "dependsOn": [
+        "build",
+        "@editor/worker-agent#build"
+      ],
+      "env": [
+        "CI",
+        "TEST_DATABASE_URL",
+        "TEST_S3_ACCESS_KEY_ID",
+        "TEST_S3_SECRET_ACCESS_KEY",
+        "REDIS_URL",
+        "S3_ENDPOINT"
+      ],
+      "cache": false
+    },
+    "@editor/worker-agent#test": {
+      "dependsOn": [
+        "build",
+        "@editor/worker-render#test"
+      ],
+      "env": [
+        "CI",
+        "TEST_DATABASE_URL",
+        "TEST_S3_ACCESS_KEY_ID",
+        "TEST_S3_SECRET_ACCESS_KEY",
+        "REDIS_URL",
+        "S3_ENDPOINT"
+      ],
+      "cache": false
     }
   }
 }
