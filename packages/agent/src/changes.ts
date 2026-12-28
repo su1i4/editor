@@ -25,15 +25,13 @@ export function compare(before: ProjectDoc, after: ProjectDoc, sequenceId: strin
   // Субтитры не монтаж: сотня реплик это одна новая дорожка.
   // Картинка и её звук для человека один клип.
   const clips = (list: Item[]) => new Set(list.filter((i) => i.kind !== 'caption').map((i) => i.linkId ?? i.id)).size + new Set(list.filter((i) => i.kind === 'caption').map((i) => i.trackId)).size;
-  const spans = (list: { start: Tick; duration: Tick }[]): number => union(list.map((i) => ({ from: i.start, to: i.start + i.duration }))).reduce((n, s) => n + s.to - s.from, 0);
-  const real = (list: Item[]) => list.filter((i) => i.kind !== 'caption');
   const length = filmEnd(b) - filmEnd(a);
   const whole = Math.max(1, filmEnd(a));
   // Разрез клипа надвое ничего не выбросил: считаем то, что пропало и появилось, а не то, что поменяло границы.
   const lost = droppedSpans(a, b).reduce((n, d) => n + (d.span.to - d.span.from), 0);
-  const restyled = spans(real(changed.filter(([o, i]) => o.duration === i.duration).map(([, i]) => i)));
   const count = clips(added) + clips(removed) + clips(changed.map(([, i]) => i));
-  const share = Math.max(lost, Math.abs(length), restyled) / whole;
+  // Громкость или цвет длинного клипа это мелочь: доля считается по тому, что выброшено или добавлено.
+  const share = Math.max(lost, Math.abs(length)) / whole;
   const resized = a.width !== b.width || a.height !== b.height;
   const at = [...added.map((i) => i.start), ...changed.map(([, i]) => i.start), ...removed.map((i) => i.start)];
   return {

@@ -18,7 +18,7 @@ export type Outside = {
   /** Кадры таймлайна рисует worker-render. null: ещё не готовы, задача поставлена. */
   timelineFrames(doc: ProjectDoc, sequenceId: string, at: Tick[]): Promise<Picture[] | null>;
   /** null: разрешения нет или сервис не работает. false: всё уже сделано. */
-  startJob(kind: 'speech' | 'shots', mediaRefIds: string[]): Promise<'started' | 'done' | 'no_consent' | 'off'>;
+  startJob(kind: 'speech' | 'shots', mediaRefIds: string[]): Promise<'started' | 'done' | 'failed' | 'no_consent' | 'off'>;
 };
 export type World = {
   /** Документ, каким его прислала вкладка, и копия, на которой агент работает. */

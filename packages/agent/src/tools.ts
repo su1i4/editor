@@ -323,6 +323,7 @@ export const TOOLS: AgentTool[] = [
       const r = await s.world.outside.startJob(a.kind, files.map((f) => f.id));
       if (r === 'started') return { wait: 'job' };
       if (r === 'done') return ok('Готово, материал обновлён. Перечитайте read_material или read_timeline.');
+      if (r === 'failed') return no('не получилось', 'Второй раз не запускайте: работайте с тем, что есть, и скажите об этом в weak.');
       return r === 'no_consent' ? no('человек не давал на это разрешения', a.kind === 'speech' ? 'Попросите его нажать «Расшифровать речь» во вкладке «Текст».' : 'Попросите его нажать «Подготовить для ИИ» в панели помощника.') : no('сервис сейчас не работает', 'Сделайте, что можно, без него и скажите об этом.');
     },
   }),
