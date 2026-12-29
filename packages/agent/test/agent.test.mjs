@@ -273,4 +273,8 @@ test('промахи живых моделей: номер вместо кома
   const cap = await WORLDS.subs.ru();
   const four = await go(cap, cap.world('x'), script({ edit: { label: 'x', ops: [{ command: 'timeline.setCaptionTrack', args: { trackId: 'RU', style: { size: 7 } } }] } }, { finish: { text: 'ok' } }).think);
   assert.equal(Object.values(replay(cap.doc, four.result.batch).sequences[cap.id].tracks).find((x) => x.kind === 'caption').captions.style.size, 7);
+  const tr = await WORLDS.montage.ru();
+  const five = await go(tr, tr.world('x'), script({ edit: { label: 'x', ops: [{ command: 'timeline.addTransition', args: { type: 'cross', cuts: [{ trackId: 'V1', toItemId: 'c4' }, { trackId: 'V1', fromItemId: 'c4' }] } }] } }, { finish: { text: 'ok' } }).think);
+  const joined = Object.values(replay(tr.doc, five.result.batch).sequences[tr.id].transitions);
+  assert.ok(joined.length === 2 && joined.every((x) => x.fromItemId && x.toItemId), JSON.stringify(five.records));
 });

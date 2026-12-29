@@ -526,7 +526,17 @@ function fill(s: Session, id: string, args: Record<string, unknown>): Record<str
   if ((id === 'timeline.moveRange' || id === 'timeline.removeRanges') && args.keep === undefined) { const own = new Set(args.trackIds as string[] | undefined); return { ...args, keep: backgroundTracks(seq, s.world.transcripts).filter((t) => !own.has(t)) }; }
   // Картинка и её звук едут вместе, как при работе мышью: иначе губы разойдутся со словами.
   if (PAIRED.has(id) && Array.isArray(args.ids)) return { ...args, ids: expand(seq, args.ids as string[]) };
-  if (id === 'timeline.addTransition') return { duration: S, align: 'center', missing: 'repeat', ...args };
+  if (id === 'timeline.addTransition') {
+    // Склейку модель часто называет одним клипом. Команда поняла бы это как появление из чёрного, а сосед стоит вплотную.
+    const all = Object.values(seq.items);
+    const cuts = (Array.isArray(args.cuts) ? (args.cuts as { fromItemId?: string | null; toItemId?: string | null }[]) : []).map((c) => {
+      const [from, to] = [seq.items[c.fromItemId ?? ''], seq.items[c.toItemId ?? '']];
+      if (to && !c.fromItemId) { const x = all.find((i) => i.trackId === to.trackId && endOf(i) === to.start); return x ? { ...c, fromItemId: x.id } : c; }
+      if (from && !c.toItemId) { const x = all.find((i) => i.trackId === from.trackId && i.start === endOf(from)); return x ? { ...c, toItemId: x.id } : c; }
+      return c;
+    });
+    return { duration: S, align: 'center', missing: 'repeat', ...args, ...(cuts.length ? { cuts } : {}) };
+  }
   if (id === 'timeline.setFade' && args.duration === undefined) {
     const own = (args.ids as string[] | undefined)?.map((i) => seq.items[i]?.audio?.[args.edge === 'in' ? 'fadeIn' : 'fadeOut'] ?? 0) ?? [];
     return own.every((x) => !x) ? { ...args, duration: S } : args;
